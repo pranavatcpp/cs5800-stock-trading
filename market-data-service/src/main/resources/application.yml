@@ -1,0 +1,15 @@
+server:
+  port: ${PORT:8081}
+spring:
+  application:
+    name: market-data-service
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+alpaca:
+  base-url: ${ALPACA_BASE_URL:https://data.alpaca.markets}
+  key-id: ${ALPACA_KEY_ID:}
+  secret-key: ${ALPACA_SECRET_KEY:}
+  feed: ${ALPACA_FEED:iex}

@@ -1,0 +1,13 @@
+spring:
+  application:
+    name: trading-service
+  main:
+    web-application-type: none
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+trading:
+  buy-fraction: ${BUY_FRACTION:0.2}
+  rescreen-every: ${RESCREEN_EVERY:5}
