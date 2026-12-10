@@ -93,3 +93,17 @@ API & Portfolio: the REST API, order execution, the dashboard, Docker Compose an
 ## prompt 15
 the log says PriceProcessedMessage isnt in the trusted packages. Json.java only trusts edu.stocksim.shared but the message is in edu.stocksim.shared.messages. looks like subpackages arent included automatically. fix the trusted package config and add a test through the actual spring message converter so we catch this next time
 
+## prompt 16
+add these edge case tests, keep them focused on our requirements
+1. buying with exactly enough cash succeeds; buying beyond it is rejected
+2. selling all owned shares succeeds; selling more than owned is rejected
+3. zero or negative quantities and invalid prices are rejected
+4. receiving the same order twice changes cash and holdings only once
+5. HOLD continues to the next bar without waiting for a trade result
+6. BUY or SELL waits for its result before processing the next bar; a rejected trade also releases it
+7. owned stocks still get checked for selling after failing screening
+8. duplicate or older price bars dont trigger another trade
+9. insufficient history returns HOLD instead of crashing
+10. portfolio value changes with prices even when no trades happen, without using future prices
+11. invalid or empty rule trees and fractional periods are rejected
+12. day trading with daily data is rejected

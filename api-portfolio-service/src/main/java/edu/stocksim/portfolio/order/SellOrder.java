@@ -7,7 +7,7 @@ import edu.stocksim.shared.domain.TradeStatus;
 
 import java.time.Instant;
 
-/** COMMAND: sell, or REJECTED if it is more shares than are held. */
+/** COMMAND: sell, or REJECTED if it is more shares than are held (or the price is invalid). */
 public class SellOrder extends TradeOrder {
 
     public SellOrder(String orderId, String sessionId, String ticker, int quantity, double price, Instant simTime) {
@@ -16,7 +16,7 @@ public class SellOrder extends TradeOrder {
 
     @Override
     public Trade execute(Portfolio p) {
-        if (!p.canSell(ticker, quantity)) {
+        if (!p.canSell(ticker, quantity, price)) {
             return trade(TradeStatus.REJECTED, p);
         }
         p.sell(ticker, quantity, price);

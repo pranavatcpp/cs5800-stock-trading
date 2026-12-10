@@ -89,7 +89,22 @@ class OrderExecutorTest {
         assertThat(again).isEqualTo(first);
         assertThat(trades.count()).isEqualTo(1);
         assertThat(portfolios.load("s1").cash()).isEqualTo(9_000);
+        assertThat(portfolios.load("s1").positions().get("AAPL").quantity()).isEqualTo(10);
         assertThat(publisher.messages(RabbitTopology.TRADE_RESULT)).hasSize(2);   // waiting Trading never stuck
+    }
+
+    @Test
+    void aRedeliveredSellChangesCashAndHoldingsOnlyOnce() throws Exception {
+        executor.execute(TradeOrder.from(order("b1", OrderSide.BUY, 10, 100)));
+        Message sell = message(RabbitTopology.TRADE_ORDERS, order("s1", OrderSide.SELL, 10, 120));
+
+        executor.onMessage(sell);
+        executor.onMessage(sell);   // RabbitMQ redelivery of the same message
+
+        assertThat(portfolios.load("s1").cash()).isEqualTo(10_200);
+        assertThat(portfolios.load("s1").positions()).isEmpty();
+        assertThat(portfolios.load("s1").realizedPnl()).isEqualTo(200);
+        assertThat(trades.count()).isEqualTo(2);
     }
 
     @Test

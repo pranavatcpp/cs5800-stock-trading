@@ -60,6 +60,35 @@ class StrategyTest {
         assertThat(s.decide(Bars.owned(Bars.closes("A", 100, 105, 103, 110), 1))).isEqualTo(Signal.HOLD);
     }
 
+    /** Too little history: every strategy, for every intent, owned or not, says HOLD and never throws. */
+    @Test
+    void insufficientHistoryHoldsInsteadOfCrashing() {
+        StrategyFactory f = new StrategyFactory(new RuleFactory());
+        Rules custom = new Rules(
+                new RuleSpec("AND", null, java.util.List.of(
+                        new RuleSpec("PRICE_DROP", Map.of("pct", 0.0, "lookback", 5.0), null),
+                        new RuleSpec("VOLUME_INCREASE", Map.of("pct", 0.0, "period", 5.0), null),
+                        new RuleSpec("MOMENTUM_IMPROVES", Map.of("period", 5.0), null),
+                        new RuleSpec("MOMENTUM_ABOVE", Map.of("period", 5.0, "threshold", -1.0), null),
+                        new RuleSpec("SMA_CROSS_ABOVE", Map.of("short", 2.0, "long", 5.0), null))),
+                new RuleSpec("OR", null, java.util.List.of(
+                        new RuleSpec("MOMENTUM_BELOW", Map.of("period", 5.0, "threshold", 1.0), null),
+                        new RuleSpec("SMA_CROSS_BELOW", Map.of("short", 2.0, "long", 5.0), null))));
+        for (TradingIntent intent : TradingIntent.values()) {
+            for (String name : java.util.List.of("ma-crossover", "momentum", "custom")) {
+                TradingStrategy s = f.create(name, intent, custom);
+                for (int n = 1; n <= 3; n++) {
+                    double[] closes = new double[n];
+                    java.util.Arrays.fill(closes, 50);
+                    assertThat(s.decide(Bars.ctx(Bars.closes("A", closes)))).as(name + "/" + intent + "/" + n)
+                            .isEqualTo(Signal.HOLD);
+                    assertThat(s.decide(Bars.owned(Bars.closes("A", closes), 7))).as(name + "/" + intent + "/owned/" + n)
+                            .isEqualTo(Signal.HOLD);
+                }
+            }
+        }
+    }
+
     @Test
     void factoryAdaptsBuiltInsToTheIntent() {
         StrategyFactory f = new StrategyFactory(new RuleFactory());

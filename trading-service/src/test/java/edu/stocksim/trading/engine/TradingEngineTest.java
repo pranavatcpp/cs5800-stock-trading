@@ -296,6 +296,70 @@ class TradingEngineTest {
     }
 
     @Test
+    void holdMovesOnToTheNextBarWithoutWaitingForAnyResult() throws Exception {
+        start();
+        screenable.add("A");
+        decision = ctx -> Signal.HOLD;
+
+        long first = deliver(Bars.bar("A", 0, 100, 1));
+        long second = deliver(Bars.bar("A", 1, 101, 1));
+
+        assertThat(acks).containsExactly(first, second);    // no trade.result was ever needed
+        assertThat(feed.isHeld()).isFalse();
+        assertThat(orders()).isEmpty();
+        assertThat(engine().history("A")).hasSize(2);
+    }
+
+    @Test
+    void aSellAlsoHoldsTheBarUntilItsResultArrives() throws Exception {
+        start();
+        int qty = buyA();
+        decision = ctx -> ctx.isOwned() ? Signal.SELL : Signal.HOLD;
+
+        long sellBar = deliver(Bars.bar("A", 1, 110, 1));
+
+        assertThat(acks).doesNotContain(sellBar);
+        assertThat(feed.isHeld()).isTrue();
+        OrderMessage sell = orders().get(1);
+        assertThat(sell.side()).isEqualTo(OrderSide.SELL);
+
+        registry.onTradeResult(filled(sell, engine().cash()));
+
+        assertThat(acks).contains(sellBar);
+        assertThat(engine().positions()).doesNotContainKey("A");
+        assertThat(engine().cash()).isEqualTo(BALANCE - qty * 100 + qty * 110);
+    }
+
+    @Test
+    void aRejectedSellReleasesTheBarAndKeepsThePosition() throws Exception {
+        start();
+        int qty = buyA();
+        decision = ctx -> ctx.isOwned() ? Signal.SELL : Signal.HOLD;
+        long sellBar = deliver(Bars.bar("A", 1, 110, 1));
+
+        registry.onTradeResult(result(orders().get(1), TradeStatus.REJECTED, engine().cash()));
+
+        assertThat(acks).contains(sellBar);
+        assertThat(engine().positions()).containsEntry("A", qty);
+    }
+
+    @Test
+    void aDuplicateOrOlderBarDoesNotTriggerAnotherTrade() throws Exception {
+        start();
+        screenable.add("A");
+        decision = ctx -> Signal.BUY;                         // would buy on any bar it evaluates
+        deliver(Bars.bar("A", 5, 100, 1));
+        registry.onTradeResult(result(orders().get(0), TradeStatus.REJECTED, BALANCE));   // still not owned
+
+        long duplicate = deliver(Bars.bar("A", 5, 100, 1));
+        long older = deliver(Bars.bar("A", 3, 90, 1));
+
+        assertThat(orders()).hasSize(1);
+        assertThat(acks).contains(duplicate, older);          // skipped, not stuck
+        assertThat(decided).hasSize(1);
+    }
+
+    @Test
     void aResultThatArrivesBeforeOnBarReturnsStillReleasesTheBar() throws Exception {
         start();
         screenable.add("A");

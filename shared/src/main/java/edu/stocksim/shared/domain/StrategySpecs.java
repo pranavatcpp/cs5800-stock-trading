@@ -30,6 +30,9 @@ public final class StrategySpecs {
 
     public static final Set<String> GROUPS = Set.of("AND", "OR");
 
+    /** Params counted in bars: whole numbers >= 1 (a period of 2.5 bars means nothing). */
+    public static final Set<String> WHOLE_PARAMS = Set.of("period", "lookback", "short", "long");
+
     private StrategySpecs() {
     }
 
@@ -73,6 +76,21 @@ public final class StrategySpecs {
             if (!spec.params().containsKey(p)) {
                 throw new IllegalArgumentException(path + ": " + type + " needs param '" + p + "'");
             }
+        }
+        spec.params().forEach((name, value) -> {
+            if (value == null || !Double.isFinite(value)) {
+                throw new IllegalArgumentException(path + ": " + type + " param '" + name + "' must be a number");
+            }
+            if (WHOLE_PARAMS.contains(name) && (value < 1 || value != Math.rint(value))) {
+                throw new IllegalArgumentException(path + ": " + type + " param '" + name
+                        + "' must be a whole number >= 1");
+            }
+            if (name.equals("pct") && value < 0) {
+                throw new IllegalArgumentException(path + ": " + type + " param 'pct' must be >= 0");
+            }
+        });
+        if (type.startsWith("SMA_CROSS") && spec.params().get("short") >= spec.params().get("long")) {
+            throw new IllegalArgumentException(path + ": " + type + " short must be less than long");
         }
     }
 }

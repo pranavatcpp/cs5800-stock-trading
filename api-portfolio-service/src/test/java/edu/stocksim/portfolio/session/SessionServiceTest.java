@@ -124,6 +124,26 @@ class SessionServiceTest {
     }
 
     @Test
+    void emptyRuleTreesAndFractionalPeriodsAre400BeforeTheSessionStarts() {
+        SessionConfig ok = request(TradingIntent.SHORT_TERM, BarInterval.DAY_1);
+        RuleSpec sell = new RuleSpec("MOMENTUM_BELOW", Map.of("period", 5.0), null);
+        java.util.function.Function<RuleSpec, SessionConfig> withBuy = buy -> new SessionConfig(null, ok.mode(),
+                ok.intent(), ok.interval(), ok.tickers(), START, END, 100, "custom", new Rules(buy, sell));
+
+        assertInvalid(withBuy.apply(new RuleSpec("OR", null, List.of())), "OR needs at least one child");
+        assertInvalid(withBuy.apply(new RuleSpec("MOMENTUM_IMPROVES", Map.of("period", 2.5), null)),
+                "rules.buy: MOMENTUM_IMPROVES param 'period' must be a whole number >= 1");
+        assertInvalid(withBuy.apply(new RuleSpec("AND", null, List.of(
+                        new RuleSpec("SMA_CROSS_ABOVE", Map.of("short", 5.0, "long", 20.5), null)))),
+                "rules.buy.AND[0]: SMA_CROSS_ABOVE param 'long' must be a whole number >= 1");
+        assertInvalid(withBuy.apply(new RuleSpec("SMA_CROSS_ABOVE", Map.of("short", 20.0, "long", 5.0), null)),
+                "short must be less than long");
+        assertInvalid(withBuy.apply(new RuleSpec("PRICE_DROP", Map.of("pct", -1.0), null)),
+                "param 'pct' must be >= 0");
+        assertThat(publisher.published).isEmpty();
+    }
+
+    @Test
     void liveSessionsDoNotNeedDates() {
         String id = service.start(new SessionConfig(null, TradingMode.LIVE, TradingIntent.DAY_TRADING,
                 BarInterval.MIN_5, List.of("AAPL"), null, null, 1_000, null, null));

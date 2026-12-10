@@ -5,8 +5,9 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * COMMAND Receiver: a session's cash and positions. Rejects buys beyond cash and sells
- * beyond owned shares, so neither cash nor a position can ever go negative.
+ * COMMAND Receiver: a session's cash and positions. Rejects buys beyond cash, sells beyond
+ * owned shares, non-positive quantities and invalid prices, so neither cash nor a position
+ * can ever go negative (or NaN).
  * {@link #sell} adds to realized P&amp;L in the same transaction as the trade.
  */
 public class Portfolio {
@@ -30,13 +31,18 @@ public class Portfolio {
         return new Portfolio(sessionId, startingBalance, 0, Map.of());
     }
 
-    public boolean canBuy(int qty, double price) {
-        return qty > 0 && price > 0 && qty * price <= cash + EPSILON;
+    /** A usable fill price: finite and above zero (no NaN, infinity, zero or negative prices). */
+    public static boolean isValidPrice(double price) {
+        return Double.isFinite(price) && price > 0;
     }
 
-    public boolean canSell(String ticker, int qty) {
+    public boolean canBuy(int qty, double price) {
+        return qty > 0 && isValidPrice(price) && qty * price <= cash + EPSILON;
+    }
+
+    public boolean canSell(String ticker, int qty, double price) {
         Position p = positions.get(ticker);
-        return qty > 0 && p != null && p.quantity() >= qty;
+        return qty > 0 && isValidPrice(price) && p != null && p.quantity() >= qty;
     }
 
     public void buy(String ticker, int qty, double price) {
@@ -51,8 +57,8 @@ public class Portfolio {
     }
 
     public void sell(String ticker, int qty, double price) {
-        if (!canSell(ticker, qty)) {
-            throw new IllegalStateException("cannot sell " + qty + " " + ticker);
+        if (!canSell(ticker, qty, price)) {
+            throw new IllegalStateException("cannot sell " + qty + " " + ticker + " @ " + price);
         }
         Position old = positions.get(ticker);
         cash += qty * price;

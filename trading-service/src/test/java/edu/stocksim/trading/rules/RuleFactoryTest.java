@@ -44,6 +44,35 @@ class RuleFactoryTest {
     }
 
     @Test
+    void rejectsEmptyGroupsAndMissingChildren() throws Exception {
+        assertThatThrownBy(() -> factory.fromSpec(spec("{\"type\":\"OR\"}")))
+                .hasMessageContaining("at least one child");
+        assertThatThrownBy(() -> factory.fromSpec(spec("{\"type\":\"AND\",\"children\":[{\"type\":\"OR\",\"children\":[]}]}")))
+                .hasMessageContaining("at least one child");
+        assertThatThrownBy(() -> factory.fromSpec(spec("{\"type\":\"\"}"))).hasMessageContaining("required");
+    }
+
+    @Test
+    void rejectsFractionalOrNonPositivePeriods() throws Exception {
+        for (String bad : java.util.List.of(
+                "{\"type\":\"MOMENTUM_IMPROVES\",\"params\":{\"period\":2.5}}",
+                "{\"type\":\"MOMENTUM_BELOW\",\"params\":{\"period\":0}}",
+                "{\"type\":\"PRICE_DROP\",\"params\":{\"pct\":2,\"lookback\":1.5}}",
+                "{\"type\":\"VOLUME_INCREASE\",\"params\":{\"pct\":20,\"period\":-3}}",
+                "{\"type\":\"SMA_CROSS_ABOVE\",\"params\":{\"short\":5.5,\"long\":20}}")) {
+            assertThatThrownBy(() -> factory.fromSpec(spec(bad))).as(bad)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("whole number >= 1");
+        }
+    }
+
+    @Test
+    void rejectsNegativePercentages() throws Exception {
+        assertThatThrownBy(() -> factory.fromSpec(spec("{\"type\":\"PRICE_DROP\",\"params\":{\"pct\":-2}}")))
+                .hasMessageContaining("pct");
+    }
+
+    @Test
     void rejectsInvalidSpecsWithAReadableMessage() throws Exception {
         assertThatThrownBy(() -> factory.fromSpec(spec("{\"type\":\"NOPE\"}")))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("unknown rule type");
@@ -52,7 +81,7 @@ class RuleFactoryTest {
         assertThatThrownBy(() -> factory.fromSpec(spec("{\"type\":\"AND\",\"children\":[]}")))
                 .hasMessageContaining("at least one child");
         assertThatThrownBy(() -> factory.fromSpec(spec("{\"type\":\"SMA_CROSS_ABOVE\",\"params\":{\"short\":20,\"long\":5}}")))
-                .hasMessageContaining("short < long");
+                .hasMessageContaining("short must be less than long");
         assertThatThrownBy(() -> factory.fromSpec(null)).hasMessageContaining("required");
     }
 }

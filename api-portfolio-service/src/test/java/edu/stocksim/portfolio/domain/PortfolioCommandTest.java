@@ -5,6 +5,8 @@ import edu.stocksim.portfolio.order.SellOrder;
 import edu.stocksim.shared.domain.Trade;
 import edu.stocksim.shared.domain.TradeStatus;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Instant;
 
@@ -64,6 +66,14 @@ class PortfolioCommandTest {
     }
 
     @Test
+    void aBuyOneCentBeyondCashIsRejected() {
+        Portfolio p = Portfolio.opening("s1", 1_499.99);
+        assertThat(buy("o1", "AAPL", 10, 150).execute(p).status()).isEqualTo(TradeStatus.REJECTED);
+        assertThat(p.cash()).isEqualTo(1_499.99);
+        assertThat(p.positions()).isEmpty();
+    }
+
+    @Test
     void sellAddsCashAndRealizesProfit() {
         Portfolio p = Portfolio.opening("s1", 10_000);
         buy("o1", "AAPL", 10, 100).execute(p);
@@ -103,6 +113,30 @@ class PortfolioCommandTest {
         assertThat(buy("o1", "AAPL", 0, 100).execute(p).status()).isEqualTo(TradeStatus.REJECTED);
         assertThat(buy("o2", "AAPL", -5, 100).execute(p).status()).isEqualTo(TradeStatus.REJECTED);
         assertThat(p.cash()).isEqualTo(10_000);
+    }
+
+    @ParameterizedTest
+    @ValueSource(doubles = {0, -1, Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY})
+    void invalidPricesAreRejectedForBuysAndSells(double badPrice) {
+        Portfolio p = Portfolio.opening("s1", 10_000);
+        buy("o1", "AAPL", 10, 100).execute(p);
+
+        assertThat(buy("o2", "AAPL", 1, badPrice).execute(p).status()).isEqualTo(TradeStatus.REJECTED);
+        assertThat(sell("o3", "AAPL", 10, badPrice).execute(p).status()).isEqualTo(TradeStatus.REJECTED);
+
+        assertThat(p.cash()).isEqualTo(9_000);
+        assertThat(p.realizedPnl()).isZero();
+        assertThat(p.positions().get("AAPL")).isEqualTo(new Position("AAPL", 10, 100));
+    }
+
+    @Test
+    void zeroOrNegativeSellQuantitiesAreRejected() {
+        Portfolio p = Portfolio.opening("s1", 10_000);
+        buy("o1", "AAPL", 10, 100).execute(p);
+        assertThat(sell("o2", "AAPL", 0, 100).execute(p).status()).isEqualTo(TradeStatus.REJECTED);
+        assertThat(sell("o3", "AAPL", -3, 100).execute(p).status()).isEqualTo(TradeStatus.REJECTED);
+        assertThat(p.positions().get("AAPL").quantity()).isEqualTo(10);
+        assertThat(p.cash()).isEqualTo(9_000);
     }
 
     @Test
