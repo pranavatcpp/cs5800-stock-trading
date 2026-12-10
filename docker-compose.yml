@@ -1,5 +1,14 @@
-# Infrastructure for the Stock Trading Simulation System.
-# The 3 services are added here once they are built (see plan.md).
+# Stock Trading Simulation System: 3 services + RabbitMQ + PostgreSQL.
+#   cp .env.example .env    # add Alpaca keys, or set MARKET_DATA_SOURCE=fixture
+#   docker compose up --build
+# Dashboard: http://localhost:8080   RabbitMQ UI: http://localhost:15672 (guest/guest)
+
+x-rabbit-env: &rabbit-env
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PORT: "5672"
+  RABBITMQ_USER: guest
+  RABBITMQ_PASSWORD: guest
+
 services:
   rabbitmq:
     image: rabbitmq:3.13-management
@@ -27,6 +36,58 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+
+  market-data:
+    build:
+      context: .
+      args:
+        MODULE: market-data-service
+    environment:
+      <<: *rabbit-env
+      ALPACA_KEY_ID: ${ALPACA_KEY_ID:-}
+      ALPACA_SECRET_KEY: ${ALPACA_SECRET_KEY:-}
+      ALPACA_FEED: ${ALPACA_FEED:-iex}
+      MARKET_DATA_SOURCE: ${MARKET_DATA_SOURCE:-alpaca}
+    ports:
+      - "8081:8081"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  trading:
+    build:
+      context: .
+      args:
+        MODULE: trading-service
+    environment:
+      <<: *rabbit-env
+      BUY_FRACTION: ${BUY_FRACTION:-0.2}
+      RESCREEN_EVERY: ${RESCREEN_EVERY:-5}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  api-portfolio:
+    build:
+      context: .
+      args:
+        MODULE: api-portfolio-service
+    environment:
+      <<: *rabbit-env
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: ${POSTGRES_DB:-stocksim}
+      POSTGRES_USER: ${POSTGRES_USER:-stocksim}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-stocksim}
+      MARKET_DATA_URL: http://market-data:8081
+    ports:
+      - "8080:8080"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      market-data:
+        condition: service_started
 
 volumes:
   pgdata:

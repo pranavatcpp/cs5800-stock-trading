@@ -1,6 +1,7 @@
 package edu.stocksim.marketdata.config;
 
 import edu.stocksim.marketdata.publish.MarketDataPublisher;
+import edu.stocksim.marketdata.source.FixtureStockApiClient;
 import edu.stocksim.marketdata.source.HistoricalDataAdapter;
 import edu.stocksim.marketdata.source.LiveDataAdapter;
 import edu.stocksim.marketdata.source.MarketDataSource;
@@ -65,12 +66,21 @@ public class MarketDataConfig {
 
     // ----- Adapter -----
 
+    /**
+     * The Adaptee: Alpaca by default; {@code market-data.source=fixture} serves the fixed
+     * fixture bars instead (no API keys needed).
+     */
     @Bean
     PublicStockApiClient publicStockApiClient(RestClient.Builder builder,
+                                              @Value("${market-data.source:alpaca}") String source,
                                               @Value("${alpaca.base-url}") String baseUrl,
                                               @Value("${alpaca.key-id}") String keyId,
                                               @Value("${alpaca.secret-key}") String secretKey,
                                               @Value("${alpaca.feed}") String feed) {
+        if (source.equalsIgnoreCase("fixture")) {
+            log.info("Market data source: fixture bars (tickers AAA, BBB, CCC, DDD; 2024)");
+            return new FixtureStockApiClient();
+        }
         if (keyId.isBlank() || secretKey.isBlank()) {
             log.warn("ALPACA_KEY_ID / ALPACA_SECRET_KEY are not set; Alpaca calls will fail");
         }

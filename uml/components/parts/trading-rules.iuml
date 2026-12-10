@@ -25,6 +25,22 @@ package "trading-service :: rules" {
     - period : int
     + evaluate(ctx) : boolean
   }
+  class MomentumAboveCondition <<Composite>> implements TradingCondition {
+    - period : int
+    - threshold : double
+    + evaluate(ctx) : boolean
+  }
+  class MomentumBelowCondition <<Composite>> implements TradingCondition {
+    - period : int
+    - threshold : double
+    + evaluate(ctx) : boolean
+  }
+  class SmaCrossCondition <<Composite>> implements TradingCondition {
+    - shortPeriod : int
+    - longPeriod : int
+    - above : boolean
+    + evaluate(ctx) : boolean
+  }
   class RuleFactory {
     + fromSpec(spec : RuleSpec) : TradingCondition
   }

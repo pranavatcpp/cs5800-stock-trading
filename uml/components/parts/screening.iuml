@@ -53,12 +53,11 @@ package "trading-service :: screening" {
     else pass to next (accept at the end).
   end note
 
-  class StockCandidate {
-    - ticker : String
-    - score : double
+  class ScreenerFactory {
+    + forIntent(intent : TradingIntent) : StockScreener
   }
 }
 
 StockScreener o--> "1" ScreenCheck : chain head
 ScreenCheck o--> "0..1" ScreenCheck : next
-StockScreener ..> StockCandidate : produces
+ScreenerFactory ..> StockScreener : creates >

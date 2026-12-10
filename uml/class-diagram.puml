@@ -15,6 +15,8 @@ title Stock Trading Simulation System: Class Diagram (7 patterns, 3 services)
 MarketDataPublisher --> MessagePublisher : market.bars
 MarketDataPublisher ..> SessionConfig : on session.started
 MarketDataSource ..> PriceBar : returns
+MarketDataSource ..> SupportCheck : returns
+MarketDataPublisher ..> BarMessage : publishes
 
 ' --- trading service
 TradingEngine ..|> BarObserver
@@ -25,6 +27,9 @@ TradingEngine --> RuleFactory : custom rules
 TradingEngine --> MessagePublisher : trade.orders, screening.candidates, price.processed
 TradingEngine ..> SessionConfig
 RuleBasedStrategy o--> "2" TradingCondition : buy / sell rules
+StockScreener ..> StockCandidate : produces
+StrategyFactory --> RuleFactory
+TradingEngineRegistry ..|> BarObserver
 TradingCondition ..> MarketContext : reads
 
 ' --- api & portfolio

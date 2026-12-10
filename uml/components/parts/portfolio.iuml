@@ -2,6 +2,7 @@
 package "api-portfolio-service" {
   class SessionController <<REST>> {
     + createSession(req : SessionConfig) : String
+    + getSession(sessionId : String) : SessionConfig
     + getCandidates(sessionId : String) : List<StockCandidate>
     + getPortfolio(sessionId : String) : PortfolioView
     + getTrades(sessionId : String) : List<Trade>
@@ -11,6 +12,7 @@ package "api-portfolio-service" {
     - marketData : MarketDataClient
     - publisher : MessagePublisher
     + start(config : SessionConfig) : String
+    - normalize(config : SessionConfig) : SessionConfig
     - validateInterval(config : SessionConfig) : void
   }
   note bottom of SessionService
@@ -26,6 +28,7 @@ package "api-portfolio-service" {
   }
   class CandidateStore {
     - latest : Map<String, List<StockCandidate>>
+    + onMessage(msg : CandidatesMessage) : void
     + onCandidates(sessionId : String, list : List<StockCandidate>) : void
     + get(sessionId : String) : List<StockCandidate>
   }
@@ -33,6 +36,7 @@ package "api-portfolio-service" {
   interface OrderCommand <<Command>> {
     + execute(p : Portfolio) : Trade
     + getOrderId() : String
+    + getSessionId() : String
   }
   abstract class TradeOrder <<Command>> implements OrderCommand {
     # orderId : String
@@ -40,6 +44,8 @@ package "api-portfolio-service" {
     # ticker : String
     # quantity : int
     # price : double
+    # simTime : DateTime
+    + {static} from(m : OrderMessage) : TradeOrder
   }
   class BuyOrder <<Command>> extends TradeOrder {
     + execute(p) : Trade
@@ -58,6 +64,7 @@ package "api-portfolio-service" {
     - portfolios : PortfolioRepository
     - trades : TradeRepository
     - observers : List<TradeObserver>
+    + onMessage(msg : Message) : void
     + onOrderMessage(msg : Message) : void
     + onPriceMessage(msg : Message) : void
     + execute(cmd : OrderCommand) : void
@@ -103,9 +110,9 @@ package "api-portfolio-service" {
     + onTrade(trade : Trade) : void
   }
   class PerformanceTracker {
-    - latestPrices : Map<String, Double>
+    - latestPrices : Map<String, Map<String, PricePoint>>
     - portfolios : PortfolioRepository
-    + onPriceProcessed(ticker : String, time : DateTime, close : double) : void
+    + onPriceProcessed(sessionId : String, ticker : String, time : DateTime, close : double) : void
     + report(sessionId : String) : PortfolioView
   }
   note bottom of PerformanceTracker
@@ -121,6 +128,7 @@ package "api-portfolio-service" {
     + create(config : SessionConfig) : void
     + load(sessionId : String) : Portfolio
     + save(p : Portfolio) : void
+    + findSession(sessionId : String) : Optional<SessionConfig>
   }
   interface TradeRepository {
     + findByOrderId(orderId : String) : Trade

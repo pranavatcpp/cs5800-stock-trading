@@ -28,6 +28,15 @@ package "market-data-service" {
     + fetchBars(symbol : String, apiInterval : String, from : DateTime, to : DateTime) : JsonNode
     + fetchLatest(symbol : String, apiInterval : String) : JsonNode
   }
+  class FixtureStockApiClient <<Adaptee>> extends PublicStockApiClient {
+    + fetchBars(symbol, apiInterval, from, to) : JsonNode
+    + fetchLatest(symbol, apiInterval) : JsonNode
+  }
+  note bottom of FixtureStockApiClient
+    Fixed demo bars in Alpaca's JSON format
+    (market-data.source=fixture; no API keys).
+    Also used by the acceptance tests.
+  end note
   note right of PublicStockApiClient
     <b>ADAPTER</b>
     Adaptee = the open public stock API (raw JSON,
@@ -36,13 +45,8 @@ package "market-data-service" {
     and know which intervals/ranges the API supports.
   end note
 
-  class SupportCheck {
-    - supported : boolean
-    - reason : String
-  }
-
   class CapabilitiesController <<REST>> {
-    + check(interval : BarInterval, from : DateTime, to : DateTime, mode : TradingMode) : SupportCheck
+    + check(interval : String, from : String, to : String, mode : String) : SupportCheck
   }
   note bottom of CapabilitiesController
     GET /capabilities/check, called by
@@ -55,12 +59,14 @@ package "market-data-service" {
     + onSessionStarted(config : SessionConfig) : void
     - replay(config : SessionConfig) : void
     - streamLive(config : SessionConfig) : void
+    - pollOnce(config, lastSent) : int
   }
   note bottom of MarketDataPublisher
-    Publishes bars for EVERY session ticker at the
-    session's interval. Historical: in time order
-    (the queue acts as the clock -> no look-ahead).
-    Live: polls the API once per interval.
+    Publishes BarMessages for EVERY session ticker at
+    the session's interval. Historical: all tickers
+    merged in (time, ticker) order (the queue acts as
+    the clock -> no look-ahead). Live: polls at most
+    every minute, publishes only bars not sent before.
   end note
 }
 
@@ -68,4 +74,4 @@ HistoricalDataAdapter --> PublicStockApiClient : adapts >
 LiveDataAdapter --> PublicStockApiClient : adapts >
 MarketDataPublisher o--> "2" MarketDataSource : one per mode
 CapabilitiesController --> MarketDataSource : supports()
-MarketDataSource ..> SupportCheck : returns
+

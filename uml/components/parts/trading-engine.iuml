@@ -1,5 +1,26 @@
 ' ===== TRADING ENGINE (Observer + Strategy), inside the Trading Service =====
 package "trading-service :: engine" {
+  class TradingEngineRegistry <<Observer>> {
+    - engines : Map<String, TradingEngine>
+    - pending : Map<String, PriceBar>
+    - abandoned : Set<String>
+    + onSessionStarted(config : SessionConfig) : void
+    + onBar(sessionId : String, bar : PriceBar) : void
+    + onTradeResult(trade : Trade) : void
+  }
+  note top of TradingEngineRegistry
+    One TradingEngine per session; routes session.started,
+    bars and trade.result to it by session id. A bar whose
+    session is unknown is held until session.started (or
+    skipped after a timeout, so it cannot block others).
+  end note
+  class StrategyFactory {
+    + create(name : String, intent : TradingIntent, rules : Rules) : TradingStrategy
+  }
+  note bottom of StrategyFactory
+    Built-in periods depend on the intent
+    (MA 20/50, 10/30, 5/20; momentum 20, 10, 5).
+  end note
   class TradingEngine <<Observer>> {
     - config : SessionConfig
     - feed : BarFeed
@@ -14,7 +35,7 @@ package "trading-service :: engine" {
     - rescreenEvery : int
     - publisher : MessagePublisher
     + onSessionStarted(config : SessionConfig) : void
-    + onBar(bar : PriceBar) : void
+    + onBar(sessionId : String, bar : PriceBar) : void
     + onTradeResult(trade : Trade) : void
     - rescreen() : void
     - currentBar : PriceBar
@@ -27,13 +48,14 @@ package "trading-service :: engine" {
     onBar: add to history -> rescreen every N bars (publish screening.candidates)
     -> evaluate ONLY this bar's stock: owned -> sell rule (even if no longer a
     candidate); not owned + candidate -> buy rule; otherwise nothing.
-    BUY/SELL -> trade.orders, feed.hold(), remember the order id.
+    BUY/SELL -> remember the order id, feed.hold(), THEN publish trade.orders.
     HOLD -> finishBar() at once.
     onTradeResult (own queue, so it runs while waiting): ignore unknown ids;
     update cash + positions, remove the id; when none are left -> finishBar().
     finishBar(): publish price.processed (ticker, time, close) -> feed.release().
     Sizing: BUY = buyFraction x cash / price, SELL = whole position.
     Order id = session + ticker + bar time + side (stable on redelivery).
+    onBar / onTradeResult / finishBar are synchronized (two consumer threads).
   end note
 
   class PriceHistory {
@@ -86,6 +108,8 @@ package "trading-service :: engine" {
   end note
 }
 
+TradingEngineRegistry o--> "0..*" TradingEngine : one per session
+TradingEngine ..> StrategyFactory : builds strategy
 TradingEngine o--> "1" TradingStrategy : current strategy
 TradingEngine *-- PriceHistory
 TradingEngine ..> MarketContext : builds

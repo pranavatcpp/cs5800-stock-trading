@@ -4,6 +4,8 @@ title 03 · Trading Service: Screening (Template Method + Chain of Responsibilit
 !include parts/screening.iuml
 
 class TradingEngine <<External>>
+class StockCandidate <<External>>
+StockScreener ..> StockCandidate : produces
 
 TradingEngine o--> "1" StockScreener : screener for the intent
 @enduml

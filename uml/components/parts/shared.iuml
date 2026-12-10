@@ -44,13 +44,75 @@ package "shared" {
   class Trade {
     - tradeId : String
     - orderId : String
+    - sessionId : String
     - side : OrderSide
     - ticker : String
     - quantity : int
     - price : double
+    - simTime : DateTime
     - status : TradeStatus
     - cashAfter : double
   }
+  note right of Trade
+    Also the payload of trade.result.
+  end note
+  class StockCandidate {
+    - ticker : String
+    - score : double
+  }
+  class SupportCheck {
+    - supported : boolean
+    - reason : String
+  }
+  class Rules {
+    - buy : RuleSpec
+    - sell : RuleSpec
+  }
+  class RuleSpec {
+    - type : String
+    - params : Map<String, Double>
+    - children : List<RuleSpec>
+  }
+  class StrategySpecs {
+    + {static} validate(name : String, rules : Rules) : String
+    + {static} validateRule(spec : RuleSpec, path : String) : void
+  }
+  note bottom of StrategySpecs
+    Strategy names and rule types all services
+    agree on. API & Portfolio rejects a bad
+    session with 400 before it starts.
+  end note
+
+  class BarMessage {
+    - sessionId : String
+    - bar : PriceBar
+  }
+  class OrderMessage {
+    - orderId : String
+    - sessionId : String
+    - side : OrderSide
+    - ticker : String
+    - quantity : int
+    - price : double
+    - simTime : DateTime
+    + {static} orderId(session, ticker, barTime, side) : String
+  }
+  class PriceProcessedMessage {
+    - sessionId : String
+    - ticker : String
+    - time : DateTime
+    - close : double
+  }
+  class CandidatesMessage {
+    - sessionId : String
+    - asOf : DateTime
+    - candidates : List<StockCandidate>
+  }
+  note bottom of BarMessage
+    Message envelopes: every message
+    carries its session id (market.bars
+    is shared by all sessions).
+  end note
   class SessionConfig {
     - sessionId : String
     - mode : TradingMode
@@ -61,7 +123,7 @@ package "shared" {
     - endDate : DateTime
     - startingBalance : double
     - strategyName : String
-    - rules : RuleSpec
+    - rules : Rules
   }
   note bottom of SessionConfig
     Body of POST /sessions and
@@ -78,14 +140,15 @@ package "shared" {
   }
 
   interface BarObserver <<Observer>> {
-    + onBar(bar : PriceBar) : void
+    + onBar(sessionId : String, bar : PriceBar) : void
   }
   class BarFeed <<Subject>> {
     - observers : List<BarObserver>
     - currentDelivery : long
     - held : boolean
+    - channel : Channel
     + subscribe(o : BarObserver) : void
-    + onMessage(msg : Message) : void
+    + onMessage(msg : Message, channel : Channel) : void
     + hold() : void
     + release() : void
     - notifyObservers(bar : PriceBar) : void
@@ -95,8 +158,9 @@ package "shared" {
     Listens on the market.bars queue (prefetch 1,
     manual ack). After notifying observers it acks
     the bar, unless an observer called hold();
-    then it acks on release(). Unacked = RabbitMQ
-    sends no next bar.
+    then it acks on release(). Each bar is acked
+    exactly once, on the channel it arrived on.
+    Unacked = RabbitMQ sends no next bar.
   end note
 
   interface TradeObserver <<Observer>> {
@@ -110,3 +174,7 @@ TradeObserver ..> Trade
 SessionConfig --> TradingMode
 SessionConfig --> TradingIntent
 SessionConfig --> BarInterval
+SessionConfig --> Rules
+Rules --> RuleSpec
+BarMessage --> PriceBar
+CandidatesMessage --> StockCandidate

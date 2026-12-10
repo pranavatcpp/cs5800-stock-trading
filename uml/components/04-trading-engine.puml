@@ -11,6 +11,8 @@ class SessionConfig <<External>>
 interface TradingCondition <<External>>
 class BarFeed <<External>>
 class Trade <<External>>
+class Rules <<External>>
+StrategyFactory ..> Rules
 
 TradingEngine ..|> BarObserver
 TradingEngine --> BarFeed : hold() / release()

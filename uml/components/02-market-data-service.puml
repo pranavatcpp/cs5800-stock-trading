@@ -5,6 +5,8 @@ title 02 · Market Data Service (Adapter)
 
 interface MessagePublisher <<External>>
 class PriceBar <<External>>
+class SupportCheck <<External>>
+MarketDataSource ..> SupportCheck : returns
 class SessionConfig <<External>>
 class MarketDataClient <<External>>
 

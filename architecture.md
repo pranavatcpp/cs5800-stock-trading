@@ -193,10 +193,10 @@ Portfolio values holdings only at prices that Trading has finished processing, s
 
 ## Data Model (API & Portfolio database)
 
-- `sessions(id, mode, intent, interval, starting_balance, start_date, end_date)`
+- `sessions(id, mode, intent, bar_interval, tickers, strategy, rules_json, starting_balance, start_date, end_date, created_at)`
 - `portfolios(session_id, cash, realized_pnl)`
 - `positions(session_id, ticker, quantity, avg_cost)`
-- `trades(trade_id, session_id, order_id UNIQUE, side, ticker, quantity, price, sim_time, status, cash_after)`
+- `trades(trade_id, session_id, order_id UNIQUE, side, ticker, quantity, price, sim_time, status, cash_after, executed_at)`
 
 Latest processed prices are kept in memory, and rebuilt from the next `price.processed` messages after a restart.
 
@@ -227,13 +227,22 @@ Latest processed prices are kept in memory, and rebuilt from the next `price.pro
 - No outbox pattern and no crash recovery for in-flight messages. These are future work.
 - Latest processed prices for portfolio valuation are kept in memory.
 - Day-trading positions aren't force-closed at the end of each day.
+- All sessions share one bar queue with prefetch 1, so sessions are processed one bar at a time, one after another.
+- A bar whose session the Trading Service doesn't know (for example, it restarted and lost the session) is held for up to `ORPHAN_TIMEOUT` (60 s), then that session's bars are skipped so they can't block other sessions. A session whose strategy is invalid is skipped the same way.
+- A historical replay has no end marker; the dashboard shows the final state once bars stop arriving.
 
-## Open Decisions
+## Decisions
 
-- **Stack:** language and framework for each service, and the dashboard technology.
-- **Public stock API:** it must provide intraday history for day trading.
-  - **Alpaca:** free plan; 1-minute bars and up, going back years; about 1,000 bars per call.
-  - **Alpha Vantage:** free key; intraday history back to 2000, one month per request; only about 25 requests per day.
-  - **yfinance:** not recommended. It's an unofficial Yahoo scraper, and its intraday history is short: 1-minute data for only about 30 days, intervals under an hour for 60 days.
-- **Database:** SQLite or PostgreSQL.
-- **Deployment:** Docker Compose, with the 3 services, RabbitMQ and the database.
+- **Stack:** Java 21 and Spring Boot 3.5 for all three services (Spring AMQP, Spring Web, Spring Data JPA, Flyway). Maven multi-module: `shared`, `market-data-service`, `trading-service`, `api-portfolio-service`, `acceptance-tests`.
+- **Public stock API:** Alpaca Market Data v2, free plan, `feed=iex`. A `fixture` source (`MARKET_DATA_SOURCE=fixture`) serves fixed demo bars for AAA, BBB, CCC and DDD in 2024 without API keys.
+- **Database:** PostgreSQL 16. The `interval` column is named `bar_interval`, because `interval` is an SQL keyword.
+- **Dashboard:** a static HTML/JS page served by API & Portfolio at `/`.
+- **Deployment:** Docker Compose with the 3 services, RabbitMQ and PostgreSQL.
+
+## Running
+
+```
+cp .env.example .env        # add Alpaca keys, or set MARKET_DATA_SOURCE=fixture
+docker compose up --build   # dashboard: http://localhost:8080, RabbitMQ UI: http://localhost:15672
+mvn verify                  # unit + acceptance tests (PostgreSQL tests run only if Docker is available)
+```

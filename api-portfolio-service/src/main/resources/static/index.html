@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stock Trading Simulator</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Stock Trading Simulator</h1>
+  <p class="sub">Paper trading with virtual money. Historical replay or live data.</p>
+</header>
+
+<main>
+  <section class="card" id="start">
+    <h2>1 · Start a session</h2>
+    <form id="session-form">
+      <div class="grid">
+        <label>Starting balance ($)
+          <input name="balance" type="number" min="1" step="any" value="100000" required>
+        </label>
+        <label>Mode
+          <select name="mode">
+            <option value="HISTORICAL">Historical simulation</option>
+            <option value="LIVE">Live paper trading</option>
+          </select>
+        </label>
+        <label>Intent
+          <select name="intent">
+            <option value="LONG_TERM">Long-term investing</option>
+            <option value="SHORT_TERM" selected>Short-term trading</option>
+            <option value="DAY_TRADING">Day trading</option>
+          </select>
+        </label>
+        <label>Bar interval
+          <select name="interval"></select>
+        </label>
+        <label class="wide">Tickers (comma-separated)
+          <input name="tickers" value="AAPL, MSFT, NVDA" required>
+        </label>
+        <label class="dates">Start date
+          <input name="start_date" type="date" value="2024-01-01">
+        </label>
+        <label class="dates">End date
+          <input name="end_date" type="date" value="2024-12-31">
+        </label>
+        <label>Strategy
+          <select name="strategy">
+            <option value="ma-crossover">Moving-average crossover</option>
+            <option value="momentum">Momentum</option>
+            <option value="custom">Custom AND/OR rules</option>
+          </select>
+        </label>
+      </div>
+      <label id="rules-box" hidden>Rules (JSON: buy and sell rule trees)
+        <textarea name="rules" rows="9" spellcheck="false"></textarea>
+      </label>
+      <div class="actions">
+        <button type="submit">Start paper trading</button>
+        <button type="button" id="fixture-btn" class="ghost" title="Fixture tickers, for MARKET_DATA_SOURCE=fixture">Use demo tickers</button>
+        <span id="form-error" class="error" role="alert"></span>
+      </div>
+    </form>
+  </section>
+
+  <section class="card" id="session" hidden>
+    <div class="session-head">
+      <h2>Session <code id="session-id"></code></h2>
+      <span id="session-desc" class="sub"></span>
+      <span id="status" class="pill">running</span>
+    </div>
+
+    <div class="stats">
+      <div><span>Equity</span><strong id="equity">–</strong></div>
+      <div><span>Cash</span><strong id="cash">–</strong></div>
+      <div><span>Realized P&amp;L</span><strong id="realized">–</strong></div>
+      <div><span>Unrealized P&amp;L</span><strong id="unrealized">–</strong></div>
+      <div><span>Return</span><strong id="return">–</strong></div>
+      <div><span>Prices as of</span><strong id="asof">–</strong></div>
+    </div>
+
+    <div class="columns">
+      <div>
+        <h3>Holdings</h3>
+        <table id="holdings">
+          <thead><tr><th>Ticker</th><th>Shares</th><th>Avg cost</th><th>Latest</th><th>Value</th><th>Unrealized</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <h3>Candidates <span class="sub">(passed screening)</span></h3>
+        <table id="candidates">
+          <thead><tr><th>#</th><th>Ticker</th><th>Score</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div>
+        <h3>Trade history <span class="sub" id="trade-count"></span></h3>
+        <div class="scroll">
+          <table id="trades">
+            <thead><tr><th>Bar time</th><th>Side</th><th>Ticker</th><th>Qty</th><th>Price</th><th>Status</th><th>Cash after</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>

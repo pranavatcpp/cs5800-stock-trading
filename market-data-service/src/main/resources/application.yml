@@ -13,3 +13,6 @@ alpaca:
   key-id: ${ALPACA_KEY_ID:}
   secret-key: ${ALPACA_SECRET_KEY:}
   feed: ${ALPACA_FEED:iex}
+market-data:
+  # alpaca | fixture (fixed demo bars for AAA, BBB, CCC, DDD in 2024; no keys needed)
+  source: ${MARKET_DATA_SOURCE:alpaca}

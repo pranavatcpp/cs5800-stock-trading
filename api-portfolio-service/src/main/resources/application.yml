@@ -20,3 +20,18 @@ spring:
     enabled: true
 market-data:
   base-url: ${MARKET_DATA_URL:http://localhost:8081}
+---
+# Listener behaviour: one consumer per queue (keeps trade.orders / price.processed in order);
+# a failing message is retried, then dropped instead of being redelivered forever.
+spring:
+  rabbitmq:
+    listener:
+      simple:
+        concurrency: 1
+        max-concurrency: 1
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          max-attempts: 5
+          initial-interval: 1s
+          multiplier: 2
