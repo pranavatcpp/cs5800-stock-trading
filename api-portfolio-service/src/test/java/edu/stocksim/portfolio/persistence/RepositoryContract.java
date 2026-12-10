@@ -3,6 +3,7 @@ package edu.stocksim.portfolio.persistence;
 import edu.stocksim.portfolio.domain.Portfolio;
 import edu.stocksim.portfolio.domain.PortfolioRepository;
 import edu.stocksim.portfolio.domain.Position;
+import edu.stocksim.portfolio.domain.SessionStatus;
 import edu.stocksim.portfolio.domain.TradeRepository;
 import edu.stocksim.shared.domain.BarInterval;
 import edu.stocksim.shared.domain.OrderSide;
@@ -13,6 +14,7 @@ import edu.stocksim.shared.domain.Trade;
 import edu.stocksim.shared.domain.TradeStatus;
 import edu.stocksim.shared.domain.TradingIntent;
 import edu.stocksim.shared.domain.TradingMode;
+import edu.stocksim.shared.messages.SessionFailedMessage;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -96,6 +98,20 @@ abstract class RepositoryContract {
         assertThat(trades.findByOrderId("o1")).isEqualTo(trade("s1", "o1", T1, TradeStatus.FILLED));
         assertThat(trades.findByOrderId("nope")).isNull();
         assertThat(trades.findBySession("s1")).extracting(Trade::orderId).containsExactly("o1", "o2");
+    }
+
+    @Test
+    void aSessionRunsUntilItsFirstFailureWhichIsKept() {
+        portfolios.create(session("s1"));
+        assertThat(portfolios.findStatus("s1")).contains(SessionStatus.running("s1"));
+
+        assertThat(portfolios.markFailed(new SessionFailedMessage("s1", "trading-service", "bad bar", T1))).isTrue();
+        assertThat(portfolios.markFailed(new SessionFailedMessage("s1", "market-data-service", "later", T2))).isFalse();
+
+        assertThat(portfolios.findStatus("s1")).contains(
+                new SessionStatus("s1", SessionStatus.State.FAILED, "trading-service", "bad bar", T1));
+        assertThat(portfolios.markFailed(new SessionFailedMessage("nope", "x", "y", T1))).isFalse();
+        assertThat(portfolios.findStatus("nope")).isEmpty();
     }
 
     @Test

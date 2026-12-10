@@ -4,13 +4,16 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import edu.stocksim.portfolio.domain.Portfolio;
 import edu.stocksim.portfolio.domain.PortfolioRepository;
 import edu.stocksim.portfolio.domain.Position;
+import edu.stocksim.portfolio.domain.SessionStatus;
 import edu.stocksim.shared.domain.BarInterval;
 import edu.stocksim.shared.domain.Rules;
 import edu.stocksim.shared.domain.SessionConfig;
 import edu.stocksim.shared.domain.TradingIntent;
 import edu.stocksim.shared.domain.TradingMode;
+import edu.stocksim.shared.messages.SessionFailedMessage;
 import edu.stocksim.shared.messaging.Json;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.Arrays;
@@ -78,6 +81,19 @@ public class JpaPortfolioRepository implements PortfolioRepository {
                 TradingIntent.valueOf(s.intent), BarInterval.fromCode(s.barInterval),
                 Arrays.asList(s.tickers.split(",")), s.startDate, s.endDate, s.startingBalance, s.strategy,
                 s.rulesJson == null ? null : Json.read(s.rulesJson.getBytes(), Rules.class)));
+    }
+
+    /** Its own transaction (or the caller's), since the conditional update needs one. */
+    @Override
+    @Transactional
+    public boolean markFailed(SessionFailedMessage f) {
+        return sessions.markFailed(f.sessionId(), f.service(), f.reason(), f.failedAt()) == 1;
+    }
+
+    @Override
+    public Optional<SessionStatus> findStatus(String sessionId) {
+        return sessions.findById(sessionId).map(s -> new SessionStatus(s.id, SessionStatus.State.valueOf(s.status),
+                s.failedBy, s.error, s.failedAt));
     }
 
     private static String toJson(Rules rules) {

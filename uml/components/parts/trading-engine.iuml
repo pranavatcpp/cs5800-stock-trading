@@ -3,16 +3,25 @@ package "trading-service :: engine" {
   class TradingEngineRegistry <<Observer>> {
     - engines : Map<String, TradingEngine>
     - pending : Map<String, PriceBar>
-    - abandoned : Set<String>
+    - failed : Map<String, String>
+    - reporter : SessionFailureReporter
     + onSessionStarted(config : SessionConfig) : void
     + onBar(sessionId : String, bar : PriceBar) : void
     + onTradeResult(trade : Trade) : void
+    + onSessionFailed(msg : SessionFailedMessage) : void
+    + failureOf(sessionId : String) : String
+    ~ fail(sessionId : String, reason : String, cause : Throwable) : void
   }
   note top of TradingEngineRegistry
     One TradingEngine per session; routes session.started,
     bars and trade.result to it by session id. A bar whose
-    session is unknown is held until session.started (or
-    skipped after a timeout, so it cannot block others).
+    session is unknown is held until session.started.
+    FAILURES STOP THE SESSION, LOUDLY: a bar or result that
+    throws, an invalid strategy, or no session.started within
+    the timeout -> fail(): stop the engine (releases its held
+    bar), publish session.failed with the reason; later bars
+    of that session are acked unprocessed. session.failed from
+    another service stops the session the same way.
   end note
   class StrategyFactory {
     + create(name : String, intent : TradingIntent, rules : Rules) : TradingStrategy
@@ -34,9 +43,12 @@ package "trading-service :: engine" {
     - buyFraction : double
     - rescreenEvery : int
     - publisher : MessagePublisher
+    - barHeld : boolean
+    - stopped : boolean
     + onSessionStarted(config : SessionConfig) : void
     + onBar(sessionId : String, bar : PriceBar) : void
     + onTradeResult(trade : Trade) : void
+    + stop() : void
     - rescreen() : void
     - currentBar : PriceBar
     - evaluate(bar : PriceBar) : Signal
@@ -56,6 +68,10 @@ package "trading-service :: engine" {
     Sizing: BUY = buyFraction x cash / price, SELL = whole position.
     Order id = session + ticker + bar time + side (stable on redelivery).
     onBar / onTradeResult / finishBar are synchronized (two consumer threads).
+    Errors in onBar / onTradeResult first stop() the engine (marked
+    stopped, THEN its held bar is released, so no later bar slips in),
+    then propagate to the registry (never "treat as hold").
+    stop(): ignore all later bars/results; release a held bar.
   end note
 
   class PriceHistory {

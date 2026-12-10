@@ -25,7 +25,7 @@ public final class Json {
      */
     static final String[] TRUSTED_PACKAGES = {
             "edu.stocksim.shared.domain",     // SessionConfig, Trade
-            "edu.stocksim.shared.messages",   // BarMessage, OrderMessage, PriceProcessedMessage, CandidatesMessage
+            "edu.stocksim.shared.messages",   // BarMessage, OrderMessage, PriceProcessedMessage, CandidatesMessage, SessionFailedMessage
     };
 
     private Json() {

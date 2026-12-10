@@ -6,6 +6,29 @@ package "api-portfolio-service" {
     + getCandidates(sessionId : String) : List<StockCandidate>
     + getPortfolio(sessionId : String) : PortfolioView
     + getTrades(sessionId : String) : List<Trade>
+    + getStatus(sessionId : String) : SessionStatus
+  }
+  class SessionFailures {
+    - portfolios : PortfolioRepository
+    + onSessionFailed(msg : SessionFailedMessage) : void
+    + record(msg : SessionFailedMessage) : boolean
+  }
+  note bottom of SessionFailures
+    Listens on session.failed (from any service) and marks
+    the session FAILED with who failed, why and when; the
+    first failure is kept. GET /status and the dashboard
+    show it. This service's own failures (an order that fails
+    every retry, session.started not sent) are recorded here
+    first, then published. OrderExecutor rejects (REJECTED,
+    portfolio untouched) orders still queued for a FAILED
+    session; trades completed before are kept.
+  end note
+  class SessionStatus {
+    - sessionId : String
+    - status : RUNNING | FAILED
+    - failedBy : String
+    - error : String
+    - failedAt : DateTime
   }
   class SessionService {
     - portfolios : PortfolioRepository
@@ -20,7 +43,8 @@ package "api-portfolio-service" {
     (day trading = intraday only) AND marketData.check()
     must say the API supports it; else 400.
     Then: save session + portfolio (starting balance),
-    publish session.started.
+    publish session.started; if that fails, the session
+    is marked FAILED and the request gets 503.
   end note
   class MarketDataClient <<REST>> {
     - baseUrl : String
@@ -131,6 +155,8 @@ package "api-portfolio-service" {
     + load(sessionId : String) : Portfolio
     + save(p : Portfolio) : void
     + findSession(sessionId : String) : Optional<SessionConfig>
+    + markFailed(failure : SessionFailedMessage) : boolean
+    + findStatus(sessionId : String) : Optional<SessionStatus>
   }
   interface TradeRepository {
     + findByOrderId(orderId : String) : Trade
@@ -140,6 +166,8 @@ package "api-portfolio-service" {
 }
 
 SessionController --> SessionService
+SessionController ..> SessionStatus : getStatus
+SessionFailures --> PortfolioRepository : markFailed
 SessionController --> CandidateStore
 SessionController --> PerformanceTracker : getPortfolio
 SessionController --> TradeRepository

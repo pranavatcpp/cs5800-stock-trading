@@ -56,7 +56,10 @@ package "market-data-service" {
   class MarketDataPublisher {
     - sources : Map<TradingMode, MarketDataSource>
     - publisher : MessagePublisher
+    - failed : Set<String>
+    - reporter : SessionFailureReporter
     + onSessionStarted(config : SessionConfig) : void
+    + onSessionFailed(msg : SessionFailedMessage) : void
     - replay(config : SessionConfig) : void
     - streamLive(config : SessionConfig) : void
     - pollOnce(config, lastSent) : int
@@ -67,6 +70,10 @@ package "market-data-service" {
     merged in (time, ticker) order (the queue acts as
     the clock -> no look-ahead). Live: polls at most
     every minute, publishes only bars not sent before.
+    Fails the session (session.failed) instead of skipping:
+    a ticker that cannot be fetched, a range with no bars
+    at all, or 3 live polls in a row that fail. Stops
+    publishing a session once it has failed anywhere.
   end note
 }
 

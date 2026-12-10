@@ -92,6 +92,7 @@ form.addEventListener("submit", async (e) => {
 async function openSession(id) {
   sessionId = id;
   lastSignature = ""; unchangedPolls = 0;
+  $("#failure").hidden = true;
   $("#session").hidden = false;
   $("#session-id").textContent = id.slice(0, 8);
   $("#session-id").title = id;
@@ -117,15 +118,22 @@ async function getJson(path) {
 
 async function poll() {
   if (!sessionId) return;
+  const id = sessionId;
   try {
-    const [p, trades, candidates] = await Promise.all([
-      getJson(`/sessions/${sessionId}/portfolio`),
-      getJson(`/sessions/${sessionId}/trades`),
-      getJson(`/sessions/${sessionId}/candidates`),
+    const [status, p, trades, candidates] = await Promise.all([
+      getJson(`/sessions/${id}/status`),
+      getJson(`/sessions/${id}/portfolio`),
+      getJson(`/sessions/${id}/trades`),
+      getJson(`/sessions/${id}/candidates`),
     ]);
+    if (id !== sessionId) return;           // another session was opened meanwhile
     renderPortfolio(p);
     renderTrades(trades);
     renderCandidates(candidates);
+    if (status.status === "FAILED") {       // stopped for good: show why and stop polling
+      showFailure(status);
+      return;
+    }
     // Historical replays end when prices stop moving; say so instead of "running" forever.
     const signature = `${p.pricesAsOf}|${trades.length}`;
     unchangedPolls = signature === lastSignature ? unchangedPolls + 1 : 0;
@@ -134,8 +142,21 @@ async function poll() {
     $("#status").textContent = idle ? "idle (no new bars)" : "running";
     $("#status").className = idle ? "pill idle" : "pill";
   } catch (err) {
-    $("#status").textContent = err.message;
+    $("#status").textContent = `error: ${err.message}`;
+    $("#status").className = "pill failed";
   }
+}
+
+function showFailure(s) {
+  clearInterval(timer);
+  timer = null;
+  $("#status").textContent = "failed";
+  $("#status").className = "pill failed";
+  $("#failure-reason").textContent = s.error || "unknown error";
+  const when = s.failedAt ? ` at ${s.failedAt.replace("T", " ").replace(/\.\d+Z$|Z$/, " UTC")}` : "";
+  $("#failure-meta").textContent = `Reported by ${s.failedBy || "unknown service"}${when}. ` +
+    "The results below are as of the moment it stopped.";
+  $("#failure").hidden = false;
 }
 
 function renderPortfolio(p) {

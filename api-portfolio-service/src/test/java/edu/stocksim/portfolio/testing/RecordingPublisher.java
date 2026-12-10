@@ -12,9 +12,14 @@ public class RecordingPublisher implements MessagePublisher {
     }
 
     public final List<Published> published = new CopyOnWriteArrayList<>();
+    /** Routing keys whose publish throws, as if the broker were unreachable. */
+    public final java.util.Set<String> failOn = new java.util.concurrent.CopyOnWriteArraySet<>();
 
     @Override
     public void publish(String routingKey, Object message) {
+        if (failOn.contains(routingKey)) {
+            throw new org.springframework.amqp.AmqpConnectException(new java.net.ConnectException("Connection refused"));
+        }
         published.add(new Published(routingKey, message));
     }
 

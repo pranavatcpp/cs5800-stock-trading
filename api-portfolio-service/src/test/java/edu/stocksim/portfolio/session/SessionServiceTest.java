@@ -11,6 +11,9 @@ import edu.stocksim.shared.domain.SessionConfig;
 import edu.stocksim.shared.domain.SupportCheck;
 import edu.stocksim.shared.domain.TradingIntent;
 import edu.stocksim.shared.domain.TradingMode;
+import edu.stocksim.portfolio.domain.SessionStatus;
+import edu.stocksim.shared.failure.SessionFailureReporter;
+import edu.stocksim.shared.messages.SessionFailedMessage;
 import edu.stocksim.shared.messaging.RabbitTopology;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.support.TransactionOperations;
@@ -43,8 +46,11 @@ class SessionServiceTest {
         }
     };
 
+    final SessionFailures failures = new SessionFailures(portfolios, TransactionOperations.withoutTransaction());
+    final SessionFailureReporter reporter = new SessionFailureReporter(publisher, "api-portfolio-service",
+            java.time.Clock.systemUTC(), failures::record);
     final SessionService service = new SessionService(portfolios, marketData, publisher,
-            TransactionOperations.withoutTransaction());
+            TransactionOperations.withoutTransaction(), reporter);
 
     static SessionConfig request(TradingIntent intent, BarInterval interval) {
         return new SessionConfig(null, TradingMode.HISTORICAL, intent, interval, List.of("aapl", " msft ", "AAPL"),
@@ -60,6 +66,37 @@ class SessionServiceTest {
         assertThat(saved.strategyName()).isEqualTo("momentum");
         assertThat(portfolios.load(id).cash()).isEqualTo(25_000);
         assertThat(publisher.messages(RabbitTopology.SESSION_STARTED)).containsExactly(saved);
+    }
+
+    @Test
+    void aSessionThatCannotBeStartedIsMarkedFailedInsteadOfLeftRunning() {
+        publisher.failOn.add(RabbitTopology.SESSION_STARTED);
+
+        assertThatThrownBy(() -> service.start(request(TradingIntent.SHORT_TERM, BarInterval.DAY_1)))
+                .isInstanceOf(SessionStartFailedException.class)
+                .hasMessageContaining("session.started was not sent")
+                .hasMessageContaining("Connection refused");
+
+        SessionStatus status = portfolios.findStatus(
+                ((SessionFailedMessage) publisher.messages(RabbitTopology.SESSION_FAILED).get(0)).sessionId()).orElseThrow();
+        assertThat(status.status()).isEqualTo(SessionStatus.State.FAILED);
+        assertThat(status.failedBy()).isEqualTo("api-portfolio-service");
+        assertThat(status.error()).contains("Connection refused");
+    }
+
+    @Test
+    void aFailureReportedByAnyServiceIsRecordedOnceWithTheFirstReason() {
+        String id = service.start(request(TradingIntent.SHORT_TERM, BarInterval.DAY_1));
+        assertThat(portfolios.findStatus(id).orElseThrow().status()).isEqualTo(SessionStatus.State.RUNNING);
+
+        failures.onSessionFailed(new SessionFailedMessage(id, "trading-service", "strategy threw", START));
+        failures.onSessionFailed(new SessionFailedMessage(id, "market-data-service", "stopped", END));
+
+        SessionStatus status = portfolios.findStatus(id).orElseThrow();
+        assertThat(status.status()).isEqualTo(SessionStatus.State.FAILED);
+        assertThat(status.failedBy()).isEqualTo("trading-service");
+        assertThat(status.error()).isEqualTo("strategy threw");
+        assertThat(status.failedAt()).isEqualTo(START);
     }
 
     @Test

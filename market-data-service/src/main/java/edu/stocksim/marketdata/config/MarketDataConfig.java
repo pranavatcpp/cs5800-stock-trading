@@ -8,6 +8,8 @@ import edu.stocksim.marketdata.source.MarketDataSource;
 import edu.stocksim.marketdata.source.PublicStockApiClient;
 import edu.stocksim.marketdata.web.CapabilitiesController;
 import edu.stocksim.shared.domain.TradingMode;
+import edu.stocksim.shared.failure.FailSessionRecoverer;
+import edu.stocksim.shared.failure.SessionFailureReporter;
 import edu.stocksim.shared.messaging.Json;
 import edu.stocksim.shared.messaging.MessagePublisher;
 import edu.stocksim.shared.messaging.RabbitMqPublisher;
@@ -20,6 +22,7 @@ import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.QueueBuilder;
 import org.springframework.amqp.core.TopicExchange;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.amqp.rabbit.retry.MessageRecoverer;
 import org.springframework.amqp.support.converter.MessageConverter;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -53,6 +56,16 @@ public class MarketDataConfig {
         return BindingBuilder.bind(mdSessionQueue).to(tradingExchange).with(RabbitTopology.SESSION_STARTED);
     }
 
+    @Bean
+    Queue mdFailuresQueue() {
+        return QueueBuilder.durable(RabbitTopology.Q_MD_FAILURES).build();
+    }
+
+    @Bean
+    Binding mdFailuresBinding(Queue mdFailuresQueue, TopicExchange tradingExchange) {
+        return BindingBuilder.bind(mdFailuresQueue).to(tradingExchange).with(RabbitTopology.SESSION_FAILED);
+    }
+
     /** Used by Boot's RabbitTemplate and listener containers. */
     @Bean
     MessageConverter jsonMessageConverter() {
@@ -62,6 +75,17 @@ public class MarketDataConfig {
     @Bean
     MessagePublisher messagePublisher(RabbitTemplate template) {
         return new RabbitMqPublisher(template);
+    }
+
+    @Bean
+    SessionFailureReporter sessionFailureReporter(MessagePublisher messagePublisher) {
+        return new SessionFailureReporter(messagePublisher, "market-data-service");
+    }
+
+    /** Picked up by Boot's listener factory: used once a listener's retries are exhausted. */
+    @Bean
+    MessageRecoverer failSessionRecoverer(SessionFailureReporter sessionFailureReporter) {
+        return new FailSessionRecoverer(sessionFailureReporter);
     }
 
     // ----- Adapter -----
@@ -114,8 +138,9 @@ public class MarketDataConfig {
     @Bean
     MarketDataPublisher marketDataPublisher(Map<TradingMode, MarketDataSource> marketDataSources,
                                             MessagePublisher messagePublisher,
-                                            ScheduledExecutorService marketDataScheduler) {
+                                            ScheduledExecutorService marketDataScheduler,
+                                            SessionFailureReporter sessionFailureReporter) {
         return new MarketDataPublisher(marketDataSources, messagePublisher,
-                marketDataScheduler, marketDataScheduler, Clock.systemUTC());
+                marketDataScheduler, marketDataScheduler, Clock.systemUTC(), sessionFailureReporter);
     }
 }

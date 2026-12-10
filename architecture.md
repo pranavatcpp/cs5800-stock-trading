@@ -50,6 +50,7 @@ Each service owns one job and its data. No service reads another service's data 
 - On `session.started`, it publishes the session's bars to `market.bars` for **every ticker in the session**:
   - **Historical mode:** replays the date range in time order.
   - **Live mode:** polls the API at the chosen interval and publishes each new bar.
+- **Fails loudly:** if a ticker's bars cannot be fetched, or the range has no bars at all, the session fails (`session.failed`) and nothing is replayed. A ticker with no bars is not an error when other tickers have data; it is logged as a warning. In live mode, one failed poll is retried, but 3 failed polls in a row fail the session. Once a session has failed anywhere, Market Data stops publishing its bars.
 
 ### 2. Trading Service
 - **Observer:** the `TradingEngine` subscribes to incoming bars through `BarFeed`.
@@ -75,6 +76,14 @@ Each service owns one job and its data. No service reads another service's data 
   Portfolio's prices therefore never run ahead of the bars Trading has processed.
 - **Order sizing:** a buy spends a fixed fraction of cash, and a sell closes the whole position. Because the engine waits for results, its cash and holdings are always current. Portfolio is still the final check.
 - **Order IDs** are built from session, ticker, bar time and side. If a bar is redelivered after a crash, the same order ID is sent again, and Portfolio does not execute it twice.
+- **A failure stops the session; nothing is skipped silently.** The session fails if any of these happens:
+  - a bar can't be read or processed (for example, the strategy throws);
+  - an order or a price can't be published;
+  - a trade result can't be applied;
+  - the strategy is invalid;
+  - `session.started` doesn't arrive within `ORPHAN_TIMEOUT`.
+
+  When a session fails, its engine stops and releases any bar it is holding, so no other session is blocked. The engine is marked stopped before the bar is released, so the next bar can't reach it first. Trading publishes `session.failed` with the reason. The session's later bars are acknowledged without being processed.
 
 ### 3. API & Portfolio Service
 - **Our REST API** for the dashboard, and the **only service with a database**.
@@ -94,6 +103,10 @@ Each service owns one job and its data. No service reads another service's data 
   - realized profit or loss;
   - total equity.
 - Keeps the latest `screening.candidates` for each session, for the dashboard.
+- **Session status:** each session is `RUNNING` until any service reports `session.failed`. It is then `FAILED`, with the service that failed, the reason and the time. The first failure is kept. `GET /sessions/{id}/status` returns this, and the dashboard shows a red "Simulation stopped" banner with the reason and stops polling.
+  - If an order or price message still fails after its retries, the session fails instead of the message being dropped. That `session.failed` also releases the bar Trading holds while it waits for that order's result.
+  - If `session.started` can't be published, the saved session is marked `FAILED` and `POST /sessions` returns `503`, instead of a session that shows as running while nothing happens.
+  - An order still queued when its session fails is not executed. It is recorded as `REJECTED`, and cash and holdings stay as they were. Trades completed before the failure are kept.
 
 ## Communication Flow
 
@@ -132,11 +145,15 @@ All messages go through one topic exchange, `trading`. Each consumer has its own
 | `trade.orders` | Trading | API & Portfolio | order id, side, ticker, quantity, price |
 | `price.processed` | Trading | API & Portfolio (**same queue as `trade.orders`**) | ticker, time, close of a bar Trading has finished |
 | `trade.result` | API & Portfolio | Trading | order id, `FILLED` / `REJECTED`, quantity, cash after |
+| `session.failed` | any service | all three (`md.failures`, `trading.failures`, `portfolio.failures`) | session id, the service that failed, reason, time |
 
 Queue settings in the Trading Service:
 - **Bar queue:** prefetch 1 and manual ack. A bar is acknowledged only after all of its orders have results.
 - **Session and result queues:** separate consumers, so they are never blocked by a waiting bar.
 - If a bar arrives before its session's settings, the engine waits for `session.started` before processing it.
+- **Failure queue:** `trading.failures` receives `session.failed` from every service.
+
+**Listener failures (all services):** a `@RabbitListener` that throws is retried. If it still fails, `FailSessionRecoverer` reads the message's `sessionId` and fails that session. A failing message is never dropped silently or redelivered forever.
 
 API & Portfolio's order queue is bound to both `trade.orders` and `price.processed`. Both come from Trading, so they arrive in the order they were sent.
 
@@ -146,7 +163,8 @@ API & Portfolio's order queue is bound to both `trade.orders` and `price.process
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/sessions` | Start: `{ balance, mode, intent, interval, tickers, start_date?, end_date?, strategy, rules? }`. `400` if the interval doesn't suit the intent or the API doesn't support it |
+| `POST` | `/sessions` | Start: `{ balance, mode, intent, interval, tickers, start_date?, end_date?, strategy, rules? }`. `400` if the interval doesn't suit the intent or the API doesn't support it. `503` if Market Data is down or the session could not be started (the session is then marked `FAILED`) |
+| `GET` | `/sessions/{id}/status` | `RUNNING`, or `FAILED` with `failedBy`, `error` and `failedAt` |
 | `GET` | `/sessions/{id}/candidates` | Stocks that passed screening |
 | `GET` | `/sessions/{id}/portfolio` | Cash, holdings at the latest prices, realized and unrealized profit and loss, equity |
 | `GET` | `/sessions/{id}/trades` | Trade history (filled and rejected) |
@@ -164,6 +182,20 @@ API & Portfolio's order queue is bound to both `trade.orders` and `price.process
 | Long-term investing | `1d` |
 | Short-term trading | `1h`, `1d` |
 | Day trading | `1m`, `5m`, `15m`, `1h` (intraday only) |
+
+## Failures Are Loud
+
+No error is skipped silently, and no error leaves a session stuck. A service that hits an error it can't recover from does three things:
+1. logs `SESSION FAILED <id> (<service>): <reason>` at ERROR;
+2. publishes `session.failed`;
+3. stops the session locally.
+
+Every service listens for `session.failed`:
+- **Trading** releases a bar it holds for that session and ignores the session's later bars and results.
+- **Market Data** stops its replay or live polling.
+- **API & Portfolio** marks the session `FAILED`, which the dashboard shows with the reason.
+
+Other sessions keep running.
 
 ## No Look-Ahead (historical mode)
 
@@ -193,7 +225,7 @@ Portfolio values holdings only at prices that Trading has finished processing, s
 
 ## Data Model (API & Portfolio database)
 
-- `sessions(id, mode, intent, bar_interval, tickers, strategy, rules_json, starting_balance, start_date, end_date, created_at)`
+- `sessions(id, mode, intent, bar_interval, tickers, strategy, rules_json, starting_balance, start_date, end_date, created_at, status, failed_by, error, failed_at)`
 - `portfolios(session_id, cash, realized_pnl)`
 - `positions(session_id, ticker, quantity, avg_cost)`
 - `trades(trade_id, session_id, order_id UNIQUE, side, ticker, quantity, price, sim_time, status, cash_after, executed_at)`
@@ -214,12 +246,14 @@ Latest processed prices are kept in memory, and rebuilt from the next `price.pro
   - engine: a stock we own is checked for a sell even when it isn't a candidate;
   - engine: `price.processed` is published only after the bar's results are in;
   - engine: the next bar isn't processed until every order has a result;
-  - engine: the history never contains future bars.
+  - engine: the history never contains future bars;
+  - failures: a failing bar, order, price or result fails the session, releases the held bar, and leaves other sessions running.
 - **Acceptance tests** (one per use case): start a historical session on a small fixed data set, then check:
   - the candidates, the trades, and the final cash and holdings;
   - buys beyond cash and sells beyond owned shares are rejected;
   - portfolio value changes as prices move even with no trades, and never uses a price Trading hasn't processed yet;
-  - a day-trading session with a `1d` interval returns `400`.
+  - a day-trading session with a `1d` interval returns `400`;
+  - a strategy that throws, a database that fails, or a range with no data each show `FAILED` with the reason, and no bar is left stuck.
 
 ## Simplifications (proof of concept)
 
@@ -228,7 +262,9 @@ Latest processed prices are kept in memory, and rebuilt from the next `price.pro
 - Latest processed prices for portfolio valuation are kept in memory.
 - Day-trading positions aren't force-closed at the end of each day.
 - All sessions share one bar queue with prefetch 1, so sessions are processed one bar at a time, one after another.
-- A bar whose session the Trading Service doesn't know (for example, it restarted and lost the session) is held for up to `ORPHAN_TIMEOUT` (60 s), then that session's bars are skipped so they can't block other sessions. A session whose strategy is invalid is skipped the same way.
+- A bar whose session the Trading Service doesn't know (for example, it restarted and lost the session) is held for up to `ORPHAN_TIMEOUT` (60 s). Then that session **fails** with that reason, so it can't block other sessions. A failed session is never resumed.
+- If RabbitMQ itself is unreachable, `session.failed` can't be published. The failure is still logged at ERROR. API & Portfolio still records its own failures in the database first.
+- If API & Portfolio is down, Trading waits for trade results; there is no timeout. The orders wait in a durable queue and are processed when the service is back.
 - A historical replay has no end marker; the dashboard shows the final state once bars stop arriving.
 
 ## Decisions

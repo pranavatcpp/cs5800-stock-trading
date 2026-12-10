@@ -7,6 +7,7 @@ import edu.stocksim.shared.messaging.MessagePublisher;
 import edu.stocksim.shared.messaging.RabbitTopology;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageProperties;
+import org.springframework.amqp.rabbit.retry.MessageRecoverer;
 import edu.stocksim.shared.observer.BarFeed;
 
 import java.lang.reflect.Proxy;
@@ -26,6 +27,8 @@ import java.util.function.Consumer;
  *   <li>each queue is FIFO; messages are JSON bytes, as on the wire;</li>
  *   <li>{@code trading.bars} is prefetch 1 with manual ack: the next bar is delivered only
  *       after the previous one was acked.</li>
+ *   <li>a consumer that throws hands the message to its service's recoverer, as Spring does
+ *       once a listener's retries are exhausted.</li>
  * </ul>
  * {@link #pump()} delivers messages round-robin across queues until nothing can move.
  */
@@ -43,7 +46,9 @@ public class InMemoryBroker implements MessagePublisher {
             RabbitTopology.TRADE_RESULT, List.of(RabbitTopology.Q_TRADING_RESULTS),
             RabbitTopology.TRADE_ORDERS, List.of(RabbitTopology.Q_PORTFOLIO_ORDERS),
             RabbitTopology.PRICE_PROCESSED, List.of(RabbitTopology.Q_PORTFOLIO_ORDERS),
-            RabbitTopology.SCREENING_CANDIDATES, List.of(RabbitTopology.Q_PORTFOLIO_CANDIDATES));
+            RabbitTopology.SCREENING_CANDIDATES, List.of(RabbitTopology.Q_PORTFOLIO_CANDIDATES),
+            RabbitTopology.SESSION_FAILED, List.of(RabbitTopology.Q_MD_FAILURES, RabbitTopology.Q_TRADING_FAILURES,
+                    RabbitTopology.Q_PORTFOLIO_FAILURES));
 
     private final Map<String, Deque<Delivery>> queues = new LinkedHashMap<>();
     private final Map<String, Consumer<Message>> consumers = new LinkedHashMap<>();
@@ -70,14 +75,21 @@ public class InMemoryBroker implements MessagePublisher {
     public InMemoryBroker() {
         for (String q : List.of(RabbitTopology.Q_MD_SESSION, RabbitTopology.Q_TRADING_SESSION,
                 RabbitTopology.Q_TRADING_RESULTS, RabbitTopology.Q_PORTFOLIO_ORDERS,
-                RabbitTopology.Q_PORTFOLIO_CANDIDATES, RabbitTopology.Q_TRADING_BARS)) {
+                RabbitTopology.Q_PORTFOLIO_CANDIDATES, RabbitTopology.Q_TRADING_BARS, RabbitTopology.Q_MD_FAILURES,
+                RabbitTopology.Q_TRADING_FAILURES, RabbitTopology.Q_PORTFOLIO_FAILURES)) {
             queues.put(q, new ArrayDeque<>());
         }
     }
 
-    /** An auto-ack consumer (a {@code @RabbitListener}). */
-    public void consume(String queue, Consumer<Message> handler) {
-        consumers.put(queue, handler);
+    /** An auto-ack consumer (a {@code @RabbitListener}); if it throws, {@code recoverer} gets the message. */
+    public void consume(String queue, Consumer<Message> handler, MessageRecoverer recoverer) {
+        consumers.put(queue, m -> {
+            try {
+                handler.accept(m);
+            } catch (RuntimeException e) {
+                recoverer.recover(m, e);
+            }
+        });
     }
 
     /** The manual-ack, prefetch-1 bar consumer. */
@@ -149,20 +161,21 @@ public class InMemoryBroker implements MessagePublisher {
             }
             Delivery d = q.poll();
             barUnacked = true;
-            barListener.onMessage(message(d, nextTag++), barChannel);
+            barListener.onMessage(message(queue, d, nextTag++), barChannel);
             return true;
         }
         Consumer<Message> c = consumers.get(queue);
         if (c == null) {
             return false;
         }
-        c.accept(message(q.poll(), nextTag++));
+        c.accept(message(queue, q.poll(), nextTag++));
         return true;
     }
 
-    private static Message message(Delivery d, long tag) {
+    private static Message message(String queue, Delivery d, long tag) {
         MessageProperties p = new MessageProperties();
         p.setReceivedRoutingKey(d.routingKey());
+        p.setConsumerQueue(queue);
         p.setDeliveryTag(tag);
         return new Message(d.body(), p);
     }

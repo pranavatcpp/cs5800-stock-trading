@@ -1,5 +1,7 @@
 package edu.stocksim.trading.config;
 
+import edu.stocksim.shared.failure.FailSessionRecoverer;
+import edu.stocksim.shared.failure.SessionFailureReporter;
 import edu.stocksim.shared.messaging.Json;
 import edu.stocksim.shared.messaging.MessagePublisher;
 import edu.stocksim.shared.messaging.RabbitMqPublisher;
@@ -19,6 +21,7 @@ import org.springframework.amqp.core.TopicExchange;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
+import org.springframework.amqp.rabbit.retry.MessageRecoverer;
 import org.springframework.amqp.support.converter.MessageConverter;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -33,9 +36,11 @@ import java.util.concurrent.ScheduledExecutorService;
  * <ul>
  *   <li>{@code trading.bars}: BarFeed, prefetch 1, MANUAL ack, one consumer. An unacked bar
  *       stops RabbitMQ from sending the next one.</li>
- *   <li>{@code trading.results} and {@code trading.session}: {@code @RabbitListener}s on the
- *       registry, so they keep running while a bar is held.</li>
+ *   <li>{@code trading.results}, {@code trading.session} and {@code trading.failures}:
+ *       {@code @RabbitListener}s on the registry, so they keep running while a bar is held.</li>
  * </ul>
+ * A listener that still fails after its retries fails the message's session
+ * ({@link FailSessionRecoverer}) instead of being dropped or redelivered forever.
  */
 @Configuration
 public class TradingConfig {
@@ -63,6 +68,16 @@ public class TradingConfig {
     }
 
     @Bean
+    Queue tradingFailuresQueue() {
+        return QueueBuilder.durable(RabbitTopology.Q_TRADING_FAILURES).build();
+    }
+
+    @Bean
+    Binding tradingFailuresBinding(Queue tradingFailuresQueue, TopicExchange tradingExchange) {
+        return BindingBuilder.bind(tradingFailuresQueue).to(tradingExchange).with(RabbitTopology.SESSION_FAILED);
+    }
+
+    @Bean
     Binding tradingSessionBinding(Queue tradingSessionQueue, TopicExchange tradingExchange) {
         return BindingBuilder.bind(tradingSessionQueue).to(tradingExchange).with(RabbitTopology.SESSION_STARTED);
     }
@@ -87,6 +102,17 @@ public class TradingConfig {
         return new RabbitMqPublisher(template);
     }
 
+    @Bean
+    SessionFailureReporter sessionFailureReporter(MessagePublisher messagePublisher) {
+        return new SessionFailureReporter(messagePublisher, "trading-service");
+    }
+
+    /** Picked up by Boot's listener factory: used once a listener's retries are exhausted. */
+    @Bean
+    MessageRecoverer failSessionRecoverer(SessionFailureReporter sessionFailureReporter) {
+        return new FailSessionRecoverer(sessionFailureReporter);
+    }
+
     // ----- engine -----
 
     @Bean
@@ -102,6 +128,7 @@ public class TradingConfig {
     @Bean
     TradingEngineRegistry tradingEngineRegistry(BarFeed barFeed, MessagePublisher messagePublisher,
                                                 ScheduledExecutorService tradingScheduler,
+                                                SessionFailureReporter sessionFailureReporter,
                                                 @Value("${trading.buy-fraction}") double buyFraction,
                                                 @Value("${trading.rescreen-every}") int rescreenEvery,
                                                 @Value("${trading.orphan-timeout:60s}") Duration orphanTimeout) {
@@ -109,7 +136,7 @@ public class TradingConfig {
         StrategyFactory strategies = new StrategyFactory(new RuleFactory());
         return new TradingEngineRegistry(barFeed,
                 () -> new TradingEngine(barFeed, messagePublisher, screeners, strategies, buyFraction, rescreenEvery),
-                tradingScheduler, orphanTimeout);
+                tradingScheduler, orphanTimeout, sessionFailureReporter);
     }
 
     /**

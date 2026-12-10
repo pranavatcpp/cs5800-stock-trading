@@ -1,6 +1,7 @@
 package edu.stocksim.portfolio.web;
 
 import edu.stocksim.portfolio.domain.PortfolioRepository;
+import edu.stocksim.portfolio.domain.SessionStatus;
 import edu.stocksim.portfolio.domain.TradeRepository;
 import edu.stocksim.portfolio.session.CandidateStore;
 import edu.stocksim.portfolio.session.PerformanceTracker;
@@ -52,6 +53,12 @@ public class SessionController {
     @GetMapping("/{id}")
     public SessionConfig getSession(@PathVariable("id") String id) {
         return portfolios.findSession(id).orElseThrow(() -> new SessionNotFoundException(id));
+    }
+
+    /** RUNNING, or FAILED with which service failed, why and when. */
+    @GetMapping("/{id}/status")
+    public SessionStatus getStatus(@PathVariable("id") String id) {
+        return portfolios.findStatus(id).orElseThrow(() -> new SessionNotFoundException(id));
     }
 
     @GetMapping("/{id}/candidates")

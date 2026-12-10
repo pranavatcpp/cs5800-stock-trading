@@ -46,6 +46,19 @@ public class SessionEntity {
     @Column(name = "created_at", nullable = false)
     Instant createdAt;
 
+    /** RUNNING or FAILED. */
+    @Column(name = "status", nullable = false, length = 16)
+    String status = "RUNNING";
+
+    @Column(name = "failed_by", length = 64)
+    String failedBy;
+
+    @Column(name = "error", length = 1000)
+    String error;
+
+    @Column(name = "failed_at")
+    Instant failedAt;
+
     protected SessionEntity() {
     }
 }

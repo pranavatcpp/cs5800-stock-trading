@@ -6,7 +6,11 @@ import edu.stocksim.portfolio.order.OrderExecutor;
 import edu.stocksim.portfolio.order.TradeOrder;
 import edu.stocksim.portfolio.session.CandidateStore;
 import edu.stocksim.portfolio.session.PerformanceTracker;
+import edu.stocksim.portfolio.session.SessionFailures;
 import edu.stocksim.portfolio.session.SessionService;
+import edu.stocksim.shared.failure.SessionFailureReporter;
+import edu.stocksim.shared.messages.SessionFailedMessage;
+import edu.stocksim.shared.messaging.RabbitTopology;
 import edu.stocksim.portfolio.testing.InMemoryPortfolioRepository;
 import edu.stocksim.portfolio.testing.InMemoryTradeRepository;
 import edu.stocksim.portfolio.testing.RecordingPublisher;
@@ -54,8 +58,11 @@ class SessionControllerTest {
         }
     };
 
-    final SessionService sessions = new SessionService(portfolios, marketData, new RecordingPublisher(),
-            TransactionOperations.withoutTransaction());
+    final RecordingPublisher publisher = new RecordingPublisher();
+    final SessionFailures failures = new SessionFailures(portfolios, TransactionOperations.withoutTransaction());
+    final SessionService sessions = new SessionService(portfolios, marketData, publisher,
+            TransactionOperations.withoutTransaction(), new SessionFailureReporter(publisher, "api-portfolio-service",
+            java.time.Clock.systemUTC(), failures::record));
 
     final MockMvc mvc = MockMvcBuilders
             .standaloneSetup(new SessionController(sessions, portfolios, candidates, tracker, trades))
@@ -112,9 +119,36 @@ class SessionControllerTest {
 
     @Test
     void unknownSessionsAre404() throws Exception {
-        for (String path : List.of("", "/portfolio", "/trades", "/candidates")) {
+        for (String path : List.of("", "/portfolio", "/trades", "/candidates", "/status")) {
             mvc.perform(get("/sessions/nope" + path)).andExpect(status().isNotFound());
         }
+    }
+
+    @Test
+    void statusShowsRunningThenTheFailureWithWhoFailedAndWhy() throws Exception {
+        String id = create();
+        mvc.perform(get("/sessions/" + id + "/status"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("RUNNING"));
+
+        failures.onSessionFailed(new SessionFailedMessage(id, "trading-service",
+                "could not process the AAPL bar at 2024-01-10T00:00:00Z: boom", Instant.parse("2024-12-10T10:00:00Z")));
+
+        mvc.perform(get("/sessions/" + id + "/status"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("FAILED"))
+                .andExpect(jsonPath("$.failedBy").value("trading-service"))
+                .andExpect(jsonPath("$.error").value(containsString("could not process the AAPL bar")))
+                .andExpect(jsonPath("$.failedAt").value("2024-12-10T10:00:00Z"));
+    }
+
+    @Test
+    void aSessionThatCannotBeStartedIs503WithTheReason() throws Exception {
+        publisher.failOn.add(RabbitTopology.SESSION_STARTED);
+        mvc.perform(post("/sessions").contentType(MediaType.APPLICATION_JSON)
+                        .content(BODY.formatted("SHORT_TERM", "1d")))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error").value(containsString("session.started was not sent")));
     }
 
     @Test

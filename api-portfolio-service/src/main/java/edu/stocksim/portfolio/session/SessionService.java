@@ -7,6 +7,7 @@ import edu.stocksim.shared.domain.SessionConfig;
 import edu.stocksim.shared.domain.StrategySpecs;
 import edu.stocksim.shared.domain.SupportCheck;
 import edu.stocksim.shared.domain.TradingMode;
+import edu.stocksim.shared.failure.SessionFailureReporter;
 import edu.stocksim.shared.messaging.MessagePublisher;
 import edu.stocksim.shared.messaging.RabbitTopology;
 import org.springframework.transaction.support.TransactionOperations;
@@ -21,7 +22,8 @@ import java.util.regex.Pattern;
 /**
  * Starts a session: validate the request, check the interval suits the intent and that the
  * API supports it, save the session and a portfolio with the starting balance (one
- * transaction), then publish {@code session.started}.
+ * transaction), then publish {@code session.started}. If that publish fails, the saved
+ * session is marked FAILED (not left "running" with nothing happening) and the caller gets 503.
  */
 public class SessionService {
 
@@ -33,13 +35,15 @@ public class SessionService {
     private final MarketDataClient marketData;
     private final MessagePublisher publisher;
     private final TransactionOperations tx;
+    private final SessionFailureReporter failures;
 
     public SessionService(PortfolioRepository portfolios, MarketDataClient marketData,
-                          MessagePublisher publisher, TransactionOperations tx) {
+                          MessagePublisher publisher, TransactionOperations tx, SessionFailureReporter failures) {
         this.portfolios = portfolios;
         this.marketData = marketData;
         this.publisher = publisher;
         this.tx = tx;
+        this.failures = failures;
     }
 
     /** @return the new session id. Throws {@link InvalidSessionException} for a bad request. */
@@ -48,7 +52,13 @@ public class SessionService {
         validateInterval(config);
         SessionConfig saved = config.withSessionId(UUID.randomUUID().toString());
         tx.executeWithoutResult(status -> portfolios.create(saved));
-        publisher.publish(RabbitTopology.SESSION_STARTED, saved);
+        try {
+            publisher.publish(RabbitTopology.SESSION_STARTED, saved);
+        } catch (RuntimeException e) {
+            String reason = SessionFailureReporter.describe("could not start the simulation (session.started was not sent)", e);
+            failures.report(saved.sessionId(), reason, e);
+            throw new SessionStartFailedException(reason, e);
+        }
         return saved.sessionId();
     }
 

@@ -1,6 +1,7 @@
 package edu.stocksim.portfolio.domain;
 
 import edu.stocksim.shared.domain.SessionConfig;
+import edu.stocksim.shared.messages.SessionFailedMessage;
 
 import java.util.Optional;
 
@@ -16,4 +17,14 @@ public interface PortfolioRepository {
     void save(Portfolio p);
 
     Optional<SessionConfig> findSession(String sessionId);
+
+    /**
+     * Marks the session FAILED with the failure's service, reason and time.
+     * @return true if it was RUNNING; false if it had already failed (the first failure is kept)
+     *         or does not exist.
+     */
+    boolean markFailed(SessionFailedMessage failure);
+
+    /** RUNNING or FAILED (with why), or empty if the session does not exist. */
+    Optional<SessionStatus> findStatus(String sessionId);
 }

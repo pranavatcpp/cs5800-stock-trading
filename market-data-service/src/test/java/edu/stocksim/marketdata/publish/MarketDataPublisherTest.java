@@ -7,7 +7,9 @@ import edu.stocksim.shared.domain.SessionConfig;
 import edu.stocksim.shared.domain.SupportCheck;
 import edu.stocksim.shared.domain.TradingIntent;
 import edu.stocksim.shared.domain.TradingMode;
+import edu.stocksim.shared.failure.SessionFailureReporter;
 import edu.stocksim.shared.messages.BarMessage;
+import edu.stocksim.shared.messages.SessionFailedMessage;
 import edu.stocksim.shared.messaging.MessagePublisher;
 import edu.stocksim.shared.messaging.RabbitTopology;
 import org.junit.jupiter.api.Test;
@@ -31,10 +33,11 @@ class MarketDataPublisherTest {
         return new PriceBar(t, time, BarInterval.DAY_1, close, close, close, close, 1000);
     }
 
-    /** Per-ticker canned bars; a ticker named FAIL throws. */
+    /** Per-ticker canned bars; a ticker named FAIL throws (live too, while liveDown). */
     static final class FakeSource implements MarketDataSource {
         final Map<String, List<PriceBar>> bars = new HashMap<>();
         final Map<String, PriceBar> latest = new HashMap<>();
+        boolean liveDown;
 
         @Override
         public List<PriceBar> getBars(String ticker, BarInterval i, Instant f, Instant t) {
@@ -46,6 +49,9 @@ class MarketDataPublisherTest {
 
         @Override
         public PriceBar getLatest(String ticker, BarInterval i) {
+            if (liveDown) {
+                throw new IllegalStateException("API timeout");
+            }
             return latest.get(ticker);
         }
 
@@ -58,11 +64,18 @@ class MarketDataPublisherTest {
     static final class Recorder implements MessagePublisher {
         final List<String> keys = new ArrayList<>();
         final List<BarMessage> bars = new ArrayList<>();
+        final List<SessionFailedMessage> failures = new ArrayList<>();
+        java.util.function.Consumer<BarMessage> onBar = b -> { };
 
         @Override
         public void publish(String routingKey, Object message) {
             keys.add(routingKey);
-            bars.add((BarMessage) message);
+            if (message instanceof BarMessage b) {
+                bars.add(b);
+                onBar.accept(b);
+            } else {
+                failures.add((SessionFailedMessage) message);
+            }
         }
     }
 
@@ -70,7 +83,7 @@ class MarketDataPublisherTest {
     private final Recorder out = new Recorder();
     private final MarketDataPublisher publisher = new MarketDataPublisher(
             Map.of(TradingMode.HISTORICAL, source, TradingMode.LIVE, source), out,
-            Runnable::run, null, Clock.systemUTC());
+            Runnable::run, null, Clock.systemUTC(), new SessionFailureReporter(out, "market-data-service"));
 
     private static SessionConfig session(String id, TradingMode mode, String... tickers) {
         return new SessionConfig(id, mode, TradingIntent.LONG_TERM, BarInterval.DAY_1, List.of(tickers),
@@ -102,12 +115,77 @@ class MarketDataPublisherTest {
     }
 
     @Test
-    void aFailingTickerIsSkippedAndTheRestStillReplay() {
+    void aTickerThatCannotBeFetchedFailsTheSessionInsteadOfBeingSkipped() {
         source.bars.put("AAPL", List.of(bar("AAPL", D1, 10)));
 
-        publisher.onSessionStarted(session("s1", TradingMode.HISTORICAL, "FAIL", "AAPL"));
+        publisher.onSessionStarted(session("s1", TradingMode.HISTORICAL, "AAPL", "FAIL"));
 
-        assertThat(out.bars).extracting(m -> m.bar().ticker()).containsExactly("AAPL");
+        assertThat(out.bars).isEmpty();                       // nothing half-replayed
+        assertThat(out.failures).singleElement().satisfies(f -> {
+            assertThat(f.sessionId()).isEqualTo("s1");
+            assertThat(f.service()).isEqualTo("market-data-service");
+            assertThat(f.reason()).contains("could not fetch FAIL 1d bars", "API down");
+        });
+        assertThat(publisher.hasFailed("s1")).isTrue();
+    }
+
+    @Test
+    void aRangeWithNoBarsAtAllFailsTheSession() {
+        publisher.onSessionStarted(session("s1", TradingMode.HISTORICAL, "AAPL", "MSFT"));
+
+        assertThat(out.bars).isEmpty();
+        assertThat(out.failures).singleElement().satisfies(f ->
+                assertThat(f.reason()).contains("no 1d market data for [AAPL, MSFT]"));
+    }
+
+    @Test
+    void aTickerWithNoBarsInTheRangeIsNotAnErrorWhenOthersHaveData() {
+        source.bars.put("AAPL", List.of(bar("AAPL", D1, 10)));
+
+        publisher.onSessionStarted(session("s1", TradingMode.HISTORICAL, "AAPL", "MSFT"));
+
+        assertThat(out.bars).hasSize(1);
+        assertThat(out.failures).isEmpty();
+    }
+
+    @Test
+    void aSessionThatFailsElsewhereStopsItsReplay() {
+        source.bars.put("AAPL", List.of(bar("AAPL", D1, 1), bar("AAPL", D2, 2), bar("AAPL", D3, 3)));
+        out.onBar = b -> publisher.onSessionFailed(new SessionFailedMessage("s1", "trading-service", "boom", D1));
+
+        publisher.onSessionStarted(session("s1", TradingMode.HISTORICAL, "AAPL"));
+
+        assertThat(out.bars).hasSize(1);
+        assertThat(out.failures).isEmpty();                   // not re-reported by Market Data
+    }
+
+    @Test
+    void liveFailsTheSessionOnlyAfterSeveralPollsInARowFail() {
+        SessionConfig s = new SessionConfig("live1", TradingMode.LIVE, TradingIntent.DAY_TRADING, BarInterval.MIN_1,
+                List.of("AAPL"), null, null, 10_000, "momentum", null);   // open-ended
+        Runnable poll = publisher.liveTask(s);
+        source.latest.put("AAPL", bar("AAPL", D1, 10));
+        source.liveDown = true;
+
+        for (int i = 1; i < MarketDataPublisher.MAX_LIVE_FAILURES; i++) {
+            poll.run();
+        }
+        assertThat(out.failures).isEmpty();                   // a blip is retried
+        source.liveDown = false;
+        poll.run();                                           // a success resets the count
+        source.liveDown = true;
+        for (int i = 1; i < MarketDataPublisher.MAX_LIVE_FAILURES; i++) {
+            poll.run();
+        }
+        assertThat(out.failures).isEmpty();
+
+        poll.run();
+
+        assertThat(out.failures).singleElement().satisfies(f ->
+                assertThat(f.reason()).contains("live data failed 3 polls in a row", "API timeout"));
+        source.liveDown = false;
+        poll.run();                                           // failed: polls nothing more
+        assertThat(out.bars).hasSize(1);
     }
 
     @Test

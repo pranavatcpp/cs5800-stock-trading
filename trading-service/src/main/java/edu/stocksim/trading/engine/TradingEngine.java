@@ -42,6 +42,11 @@ import java.util.Set;
  * <p>The bar thread and the result thread both change this object's state, so the three
  * entry points are synchronized. Lock order is always engine → feed; BarFeed never calls
  * observers while holding its own lock, so this cannot deadlock.
+ *
+ * <p>Errors are never swallowed: any failure (a strategy that throws, an order that cannot be
+ * sent, a price that cannot be published) first stops this engine, which releases a bar it
+ * still holds (so nothing is stuck), and then propagates to the registry, which fails the
+ * whole session. Stopping before releasing means no later bar can slip in meanwhile.
  */
 public class TradingEngine implements BarObserver {
 
@@ -64,6 +69,10 @@ public class TradingEngine implements BarObserver {
     private final Set<String> awaitingResults = new LinkedHashSet<>();
     private PriceBar currentBar;
     private long barsSeen;
+    /** True from feed.hold() until this engine releases the bar (or is stopped). */
+    private boolean barHeld;
+    /** Set once the session has failed: every later bar and result is ignored. */
+    private boolean stopped;
 
     public TradingEngine(BarFeed feed, MessagePublisher publisher, ScreenerFactory screenerFactory,
                          StrategyFactory strategyFactory, double buyFraction, int rescreenEvery) {
@@ -94,6 +103,18 @@ public class TradingEngine implements BarObserver {
     }
 
     public synchronized void onBar(PriceBar bar) {
+        if (stopped) {
+            return;   // not held, so BarFeed acks it
+        }
+        try {
+            handleBar(bar);
+        } catch (RuntimeException e) {
+            stop();   // stopped BEFORE the bar is released, so no later bar gets in
+            throw e;
+        }
+    }
+
+    private void handleBar(PriceBar bar) {
         if (config == null) {
             throw new IllegalStateException("bar before onSessionStarted");
         }
@@ -123,6 +144,18 @@ public class TradingEngine implements BarObserver {
     }
 
     public synchronized void onTradeResult(Trade trade) {
+        if (stopped) {
+            return;
+        }
+        try {
+            handleResult(trade);
+        } catch (RuntimeException e) {
+            stop();   // stopped BEFORE the bar is released, so no later bar gets in
+            throw e;
+        }
+    }
+
+    private void handleResult(Trade trade) {
         if (!awaitingResults.remove(trade.orderId())) {
             log.debug("Session {}: ignoring result for unknown order {}", trade.sessionId(), trade.orderId());
             return;
@@ -172,23 +205,46 @@ public class TradingEngine implements BarObserver {
         };
     }
 
+    /** If the order cannot be published, the exception propagates and the session fails. */
     private void sendOrder(OrderSide side, String ticker, int qty, double price) {
         String orderId = OrderMessage.orderId(config.sessionId(), ticker, currentBar.time(), side);
         awaitingResults.add(orderId);
         feed.hold();
-        try {
-            publisher.publish(RabbitTopology.TRADE_ORDERS,
-                    new OrderMessage(orderId, config.sessionId(), side, ticker, qty, price, currentBar.time()));
-        } catch (RuntimeException e) {
-            awaitingResults.remove(orderId);
-            log.error("Session {}: could not send order {}; treating the bar as a hold", config.sessionId(), orderId, e);
-        }
+        barHeld = true;
+        publisher.publish(RabbitTopology.TRADE_ORDERS,
+                new OrderMessage(orderId, config.sessionId(), side, ticker, qty, price, currentBar.time()));
     }
 
+    /**
+     * Publishes price.processed, then releases the bar. If the publish fails, the bar is NOT
+     * released here: the entry point stops the engine first and stop() releases it, so the
+     * next bar can only arrive once this engine is already stopped.
+     */
     private void finishBar() {
         publisher.publish(RabbitTopology.PRICE_PROCESSED, new PriceProcessedMessage(
                 config.sessionId(), currentBar.ticker(), currentBar.time(), currentBar.close()));
+        releaseBar();
+    }
+
+    private void releaseBar() {
         feed.release();
+        barHeld = false;
+    }
+
+    /**
+     * The session failed: ignore everything from now on and release a bar this engine still
+     * holds while it waits for results. Safe to call more than once and from any thread.
+     */
+    public synchronized void stop() {
+        stopped = true;
+        awaitingResults.clear();
+        if (barHeld) {
+            releaseBar();
+        }
+    }
+
+    public synchronized boolean isStopped() {
+        return stopped;
     }
 
     // ----- read-only views, for tests and logging -----

@@ -108,6 +108,32 @@ package "shared" {
     - asOf : DateTime
     - candidates : List<StockCandidate>
   }
+  class SessionFailedMessage {
+    - sessionId : String
+    - service : String
+    - reason : String
+    - failedAt : DateTime
+  }
+  note bottom of SessionFailedMessage
+    session.failed: any service, any
+    unrecoverable error. Every service
+    listens and stops the session; the
+    dashboard shows the reason.
+  end note
+  class SessionFailureReporter {
+    - publisher : MessagePublisher
+    - service : String
+    + report(sessionId : String, reason : String, cause : Throwable) : SessionFailedMessage
+  }
+  class FailSessionRecoverer {
+    - reporter : SessionFailureReporter
+    + recover(msg : Message, cause : Throwable) : void
+  }
+  note bottom of FailSessionRecoverer
+    Spring's MessageRecoverer: once a listener
+    has failed every retry, fails the message's
+    session instead of dropping the message.
+  end note
   note bottom of BarMessage
     Message envelopes: every message
     carries its session id (market.bars
@@ -151,6 +177,7 @@ package "shared" {
     + onMessage(msg : Message, channel : Channel) : void
     + hold() : void
     + release() : void
+    + onFailure(handler : (sessionId, error)) : void
     - notifyObservers(bar : PriceBar) : void
   }
   note bottom of BarFeed
@@ -161,6 +188,9 @@ package "shared" {
     then it acks on release(). Each bar is acked
     exactly once, on the channel it arrived on.
     Unacked = RabbitMQ sends no next bar.
+    A bar that fails (unreadable, or an observer
+    throws) is reported to the failure handler with
+    its session id, then acked even if held.
   end note
 
   interface TradeObserver <<Observer>> {
@@ -169,6 +199,9 @@ package "shared" {
 }
 
 BarFeed o--> "0..*" BarObserver : notifies >
+SessionFailureReporter --> MessagePublisher : session.failed
+SessionFailureReporter ..> SessionFailedMessage : publishes
+FailSessionRecoverer --> SessionFailureReporter
 BarObserver ..> PriceBar
 TradeObserver ..> Trade
 SessionConfig --> TradingMode

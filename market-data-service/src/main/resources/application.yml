@@ -16,3 +16,16 @@ alpaca:
 market-data:
   # alpaca | fixture (fixed demo bars for AAA, BBB, CCC, DDD in 2024; no keys needed)
   source: ${MARKET_DATA_SOURCE:alpaca}
+---
+# Listener behaviour: a failing message is retried, then its session is failed
+# (FailSessionRecoverer) instead of being dropped quietly or redelivered forever.
+spring:
+  rabbitmq:
+    listener:
+      simple:
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          max-attempts: 3
+          initial-interval: 1s
+          multiplier: 2

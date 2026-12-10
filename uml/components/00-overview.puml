@@ -28,6 +28,12 @@ TS ..> MQ : trade.orders, price.processed,\nscreening.candidates
 MQ ..> AP : trade.orders + price.processed (same queue),\nscreening.candidates
 AP ..> MQ : trade.result
 MQ ..> TS : trade.result
+MD ..> MQ : session.failed
+TS ..> MQ : session.failed
+AP ..> MQ : session.failed
+MQ ..> MD : session.failed
+MQ ..> TS : session.failed
+MQ ..> AP : session.failed
 
 note bottom of TS
   No look-ahead: bars arrive in time order, one at a time,
@@ -39,6 +45,9 @@ note bottom of TS
   so RabbitMQ holds bar t+1 back. Hold -> finish at once.
   Finishing a bar: publish price.processed, then ack,
   so Portfolio's prices never run ahead of Trading.
+  Any unrecoverable error -> session.failed: every
+  service stops that session (a held bar is released),
+  and the dashboard shows FAILED with the reason.
 end note
 
 legend right

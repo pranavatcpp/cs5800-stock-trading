@@ -30,6 +30,11 @@ button:disabled { opacity: .6; cursor: wait; }
 code { font-size: 13px; background: var(--bg); padding: 2px 6px; border-radius: 4px; }
 .pill { font-size: 12px; padding: 2px 10px; border-radius: 999px; background: #e8eefc; color: var(--accent); }
 .pill.idle { background: #f1f2f4; color: var(--muted); }
+.pill.failed { background: #fbe9e7; color: var(--down); font-weight: 600; }
+.failure { margin-top: 16px; padding: 12px 16px; border: 1px solid #f1b9b3; border-left: 4px solid var(--down);
+  border-radius: 8px; background: #fdf2f1; color: var(--ink); font-size: 14px; }
+.failure strong { color: var(--down); display: block; margin-bottom: 4px; }
+.failure .sub { display: block; margin-top: 6px; }
 .stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin: 18px 0 4px; }
 .stats div { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
 .stats span { display: block; font-size: 12px; color: var(--muted); }

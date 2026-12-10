@@ -2,6 +2,7 @@ package edu.stocksim.portfolio.order;
 
 import edu.stocksim.portfolio.domain.Portfolio;
 import edu.stocksim.portfolio.domain.PortfolioRepository;
+import edu.stocksim.portfolio.domain.SessionStatus;
 import edu.stocksim.portfolio.domain.TradeRepository;
 import edu.stocksim.portfolio.session.PerformanceTracker;
 import edu.stocksim.shared.domain.Trade;
@@ -31,6 +32,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * re-sent (nothing executes twice, and a waiting Trading Service never gets stuck). Otherwise,
  * in ONE transaction: run the command, save the portfolio and the trade. Observers are
  * notified after the commit.
+ *
+ * <p>An order that was still queued when its session FAILED is not executed: it is recorded
+ * as REJECTED and the portfolio is left as it was. Trades completed before the failure are
+ * kept (a redelivered one still re-sends its stored result).
  */
 public class OrderExecutor {
 
@@ -97,10 +102,23 @@ public class OrderExecutor {
             log.warn("Order {} for unknown session {}; rejecting", cmd.getOrderId(), cmd.getSessionId());
             return cmd instanceof TradeOrder t ? t.rejectedWithoutPortfolio() : null;
         }
+        if (hasFailed(cmd.getSessionId())) {
+            log.warn("Order {} arrived after session {} FAILED; rejected without executing",
+                    cmd.getOrderId(), cmd.getSessionId());
+            Trade rejected = cmd.reject(p);
+            trades.save(rejected);   // portfolio untouched
+            return rejected;
+        }
         Trade trade = cmd.execute(p);
         portfolios.save(p);
         trades.save(trade);
         return trade;
+    }
+
+    private boolean hasFailed(String sessionId) {
+        return portfolios.findStatus(sessionId)
+                .map(s -> s.status() == SessionStatus.State.FAILED)
+                .orElse(false);
     }
 
     public void addObserver(TradeObserver o) {

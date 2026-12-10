@@ -2,6 +2,7 @@ package edu.stocksim.shared.observer;
 
 import com.rabbitmq.client.Channel;
 import edu.stocksim.shared.domain.PriceBar;
+import edu.stocksim.shared.failure.FailSessionRecoverer;
 import edu.stocksim.shared.messages.BarMessage;
 import edu.stocksim.shared.messaging.Json;
 import org.slf4j.Logger;
@@ -13,6 +14,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BiConsumer;
 
 /**
  * OBSERVER (Subject). Listens on the {@code market.bars} queue (prefetch 1, manual ack)
@@ -30,12 +32,19 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *
  * <p>Observers are notified without holding this object's lock, so release() from
  * another thread cannot deadlock against an observer's own lock.
+ *
+ * <p>Failures are loud, never silent: if a bar cannot be read or an observer throws, the
+ * failure handler is told which session the bar belonged to (read from the raw JSON when
+ * the bar itself cannot be parsed), so that session is stopped and its error shown. The bar
+ * is then acked even if it was held, so a failed bar never blocks the queue.
  */
 public class BarFeed implements ChannelAwareMessageListener {
 
     private static final Logger log = LoggerFactory.getLogger(BarFeed.class);
 
     private final List<BarObserver> observers = new CopyOnWriteArrayList<>();
+    private volatile BiConsumer<String, RuntimeException> failureHandler =
+            (sessionId, e) -> log.error("Bar for session {} failed and no failure handler is set", sessionId, e);
 
     // State of the current delivery, guarded by "this".
     private Channel channel;
@@ -48,6 +57,11 @@ public class BarFeed implements ChannelAwareMessageListener {
         observers.add(o);
     }
 
+    /** Called with (sessionId, error) when a bar cannot be read or an observer throws. */
+    public void onFailure(BiConsumer<String, RuntimeException> handler) {
+        this.failureHandler = handler;
+    }
+
     @Override
     public void onMessage(Message msg, Channel channel) {
         synchronized (this) {
@@ -57,17 +71,32 @@ public class BarFeed implements ChannelAwareMessageListener {
             this.held = false;
             this.acked = false;
         }
+        boolean failed = false;
         try {
             BarMessage bm = Json.read(msg.getBody(), BarMessage.class);
             notifyObservers(bm.sessionId(), bm.bar());
         } catch (RuntimeException e) {
-            // Poison or failed bar: log it; it is acked below unless held, so the feed moves on.
-            log.error("Failed to process bar (delivery {})", currentDelivery, e);
+            failed = true;
+            reportFailure(msg.getBody(), e);
         }
         synchronized (this) {
-            if (!held) {
-                ack();
+            if (failed || !held) {
+                ack();   // a failed bar is always acked, even if held, so it cannot block the queue
             }
+        }
+    }
+
+    private void reportFailure(byte[] body, RuntimeException e) {
+        String sessionId = FailSessionRecoverer.sessionIdOf(body);
+        if (sessionId == null) {
+            log.error("Dropping a bar that names no session (delivery {}): {}", currentDelivery,
+                    new String(body, java.nio.charset.StandardCharsets.UTF_8), e);
+            return;
+        }
+        try {
+            failureHandler.accept(sessionId, e);
+        } catch (RuntimeException handlerError) {
+            log.error("Failure handler threw for session {}", sessionId, handlerError);
         }
     }
 

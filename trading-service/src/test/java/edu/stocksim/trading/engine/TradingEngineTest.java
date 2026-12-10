@@ -15,6 +15,8 @@ import edu.stocksim.shared.messages.BarMessage;
 import edu.stocksim.shared.messages.CandidatesMessage;
 import edu.stocksim.shared.messages.OrderMessage;
 import edu.stocksim.shared.messages.PriceProcessedMessage;
+import edu.stocksim.shared.messages.SessionFailedMessage;
+import edu.stocksim.shared.failure.SessionFailureReporter;
 import edu.stocksim.shared.messaging.Json;
 import edu.stocksim.shared.messaging.MessagePublisher;
 import edu.stocksim.shared.messaging.RabbitTopology;
@@ -56,12 +58,14 @@ class TradingEngineTest {
 
     // ----- harness -----
 
-    /** Records acked delivery tags. */
+    /** Records acked delivery tags; {@code onAck} runs at the moment of each ack. */
     final List<Long> acks = new CopyOnWriteArrayList<>();
+    volatile Runnable onAck = () -> { };
     final Channel channel = (Channel) Proxy.newProxyInstance(Channel.class.getClassLoader(),
             new Class<?>[]{Channel.class}, (p, m, a) -> {
                 if (m.getName().equals("basicAck")) {
                     acks.add((Long) a[0]);
+                    onAck.run();
                 }
                 return null;
             });
@@ -134,7 +138,7 @@ class TradingEngineTest {
         feed = f;
         return new TradingEngineRegistry(f,
                 () -> new TradingEngine(f, publisher, screeners, strategies, 0.2, 1),
-                scheduler, orphanTimeout);
+                scheduler, orphanTimeout, new SessionFailureReporter(publisher, "trading-service"));
     }
 
     @AfterEach
@@ -167,6 +171,11 @@ class TradingEngineTest {
     List<OrderMessage> orders() {
         return published.stream().filter(p -> p.key().equals(RabbitTopology.TRADE_ORDERS))
                 .map(p -> (OrderMessage) p.message()).toList();
+    }
+
+    List<SessionFailedMessage> failures() {
+        return published.stream().filter(p -> p.key().equals(RabbitTopology.SESSION_FAILED))
+                .map(p -> (SessionFailedMessage) p.message()).toList();
     }
 
     List<String> keys() {
@@ -481,27 +490,187 @@ class TradingEngineTest {
     }
 
     @Test
-    void aSessionWithAnInvalidStrategyIsSkippedNotBlocking() throws Exception {
+    void aSessionWithAnInvalidStrategyFailsLoudlyWithoutBlocking() throws Exception {
         long held = deliver("bad1", Bars.bar("A", 0, 100, 1));
         registry.onSessionStarted(session("bad1", "bad"));
         assertThat(acks).containsExactly(held);
 
         long next = deliver("bad1", Bars.bar("A", 1, 100, 1));
         assertThat(acks).containsExactly(held, next);
-        assertThat(registry.isAbandoned("bad1")).isTrue();
+        assertThat(registry.failureOf("bad1")).contains("unknown strategy: bad");
+        assertThat(failures()).singleElement().satisfies(f -> {
+            assertThat(f.sessionId()).isEqualTo("bad1");
+            assertThat(f.service()).isEqualTo("trading-service");
+            assertThat(f.reason()).contains("could not start the trading strategy", "unknown strategy: bad");
+        });
     }
 
     @Test
-    void aBarWhoseSessionNeverStartsIsSkippedAfterTheTimeout() throws Exception {
+    void aBarWhoseSessionNeverStartsFailsTheSessionAfterTheTimeout() throws Exception {
         registry = registry(Duration.ofMillis(50));
         long tag = deliver("ghost", Bars.bar("A", 0, 100, 1));
         assertThat(acks).isEmpty();
 
         await(() -> acks.size() == 1);
         assertThat(acks).containsExactly(tag);
+        assertThat(failures()).singleElement().satisfies(f ->
+                assertThat(f.reason()).contains("never received session.started"));
 
         long next = deliver("ghost", Bars.bar("A", 1, 100, 1));
         assertThat(acks).containsExactly(tag, next);          // later bars no longer wait
+    }
+
+    // ----- a failure stops the session, loudly, and never leaves a bar stuck -----
+
+    @Test
+    void aBarThatFailsToProcessStopsTheSessionAndShowsWhy() throws Exception {
+        start();
+        screenable.add("A");
+        decision = ctx -> { throw new IllegalStateException("indicator blew up"); };
+
+        long tag = deliver(Bars.bar("A", 0, 100, 1));
+
+        assertThat(acks).containsExactly(tag);                // not stuck
+        assertThat(registry.engine(S)).isNull();
+        assertThat(failures()).singleElement().satisfies(f -> {
+            assertThat(f.sessionId()).isEqualTo(S);
+            assertThat(f.reason()).contains("could not process the A bar", "indicator blew up");
+        });
+        assertThat(keys()).doesNotContain(RabbitTopology.PRICE_PROCESSED);
+
+        decision = ctx -> Signal.BUY;                         // later bars are not processed...
+        long next = deliver(Bars.bar("A", 1, 100, 1));
+        assertThat(acks).containsExactly(tag, next);          // ...but still acked, so nothing blocks
+        assertThat(orders()).isEmpty();
+        assertThat(failures()).hasSize(1);                    // reported once
+    }
+
+    @Test
+    void aFailedSessionDoesNotStopOtherSessions() throws Exception {
+        start();
+        registry.onSessionStarted(session("s2", "stub"));
+        screenable.add("A");
+        decision = ctx -> {
+            if (ctx.bars().get(0).close() == 13) {
+                throw new IllegalStateException("bad bar");
+            }
+            return Signal.HOLD;
+        };
+
+        deliver(S, Bars.bar("A", 0, 13, 1));
+        deliver("s2", Bars.bar("A", 0, 10, 1));
+
+        assertThat(registry.failureOf(S)).isNotNull();
+        assertThat(registry.failureOf("s2")).isNull();
+        assertThat(registry.engine("s2").history("A")).hasSize(1);
+        assertThat(acks).hasSize(2);
+    }
+
+    @Test
+    void anOrderThatCannotBeSentFailsTheSessionInsteadOfBecomingAHold() throws Exception {
+        start();
+        screenable.add("A");
+        decision = ctx -> Signal.BUY;
+        onPublish = p -> {
+            if (p.key().equals(RabbitTopology.TRADE_ORDERS)) {
+                throw new IllegalStateException("broker unreachable");
+            }
+        };
+
+        long tag = deliver(Bars.bar("A", 0, 100, 1));
+
+        assertThat(acks).containsExactly(tag);
+        assertThat(feed.isHeld()).isFalse();
+        assertThat(failures()).singleElement().satisfies(f -> assertThat(f.reason()).contains("broker unreachable"));
+    }
+
+    @Test
+    void aPriceThatCannotBePublishedStillReleasesTheBarAndFailsTheSession() throws Exception {
+        start();
+        screenable.add("A");
+        decision = ctx -> Signal.BUY;
+        long tag = deliver(Bars.bar("A", 0, 100, 1));
+        onPublish = p -> {
+            if (p.key().equals(RabbitTopology.PRICE_PROCESSED)) {
+                throw new IllegalStateException("cannot publish price");
+            }
+        };
+
+        TradingEngine engine = engine();
+        List<Boolean> stoppedWhenAcked = new CopyOnWriteArrayList<>();
+        onAck = () -> stoppedWhenAcked.add(engine.isStopped());
+
+        registry.onTradeResult(filled(orders().get(0), BALANCE));   // results thread finishes the bar
+
+        assertThat(acks).containsExactly(tag);
+        assertThat(stoppedWhenAcked).as("engine stopped before the next bar could be sent").containsExactly(true);
+        assertThat(failures()).singleElement().satisfies(f -> assertThat(f.reason()).contains("cannot publish price"));
+    }
+
+    @Test
+    void aBarThatSlipsInRightAfterAFailedFinishIsNotProcessed() throws Exception {
+        start();
+        screenable.add("A");
+        decision = ctx -> Signal.BUY;
+        deliver(Bars.bar("A", 0, 100, 1));
+        TradingEngine engine = engine();
+        onPublish = p -> {
+            if (p.key().equals(RabbitTopology.PRICE_PROCESSED)) {
+                throw new IllegalStateException("cannot publish price");
+            }
+        };
+        int decisionsBefore = decided.size();
+        // The worst interleaving: the next bar reaches the engine the instant the bar is acked,
+        // before the registry has heard about the failure.
+        onAck = () -> engine.onBar(Bars.bar("A", 1, 90, 1));
+
+        registry.onTradeResult(filled(orders().get(0), BALANCE));
+
+        assertThat(decided).hasSize(decisionsBefore);
+        assertThat(orders()).hasSize(1);
+    }
+
+    @Test
+    void aFailureReportedByAnotherServiceReleasesTheBarWaitingForItsResult() throws Exception {
+        start();
+        screenable.add("A");
+        decision = ctx -> Signal.BUY;
+        long tag = deliver(Bars.bar("A", 0, 100, 1));
+        assertThat(feed.isHeld()).isTrue();                   // waiting for a trade.result
+
+        registry.onSessionFailed(new SessionFailedMessage(S, "api-portfolio-service", "database down", Bars.T0));
+
+        assertThat(acks).containsExactly(tag);
+        assertThat(registry.engine(S)).isNull();
+        assertThat(registry.failureOf(S)).contains("api-portfolio-service", "database down");
+        assertThat(failures()).isEmpty();                     // not re-published by Trading
+
+        registry.onTradeResult(filled(orders().get(0), BALANCE));   // a late result is ignored
+        assertThat(acks).containsExactly(tag);
+    }
+
+    @Test
+    void aFailureReportedForASessionWhoseBarIsWaitingForSessionStartedReleasesIt() throws Exception {
+        long tag = deliver("s3", Bars.bar("A", 0, 100, 1));
+        assertThat(acks).isEmpty();
+
+        registry.onSessionFailed(new SessionFailedMessage("s3", "market-data-service", "no data", Bars.T0));
+
+        assertThat(acks).containsExactly(tag);
+        registry.onSessionStarted(session("s3", "stub"));     // too late: stays failed
+        assertThat(registry.engine("s3")).isNull();
+    }
+
+    @Test
+    void anUnreadableBarFailsItsSession() throws Exception {
+        start();
+        MessageProperties props = new MessageProperties();
+        props.setDeliveryTag(42);
+        feed.onMessage(new Message(("{\"sessionId\":\"" + S + "\",\"bar\":{\"close\":\"x\"}}").getBytes(), props),
+                channel);
+
+        assertThat(acks).containsExactly(42L);
+        assertThat(failures()).singleElement().satisfies(f -> assertThat(f.reason()).contains("could not read a bar"));
     }
 
     @Test

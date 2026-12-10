@@ -116,11 +116,42 @@ class BarFeedTest {
     }
 
     @Test
-    void failingObserverStillAcksSoTheFeedMovesOn() throws Exception {
+    void aFailingObserverReportsTheSessionAndStillAcks() throws Exception {
         AckRecorder ch = new AckRecorder();
         BarFeed feed = new BarFeed();
+        List<String> failures = new CopyOnWriteArrayList<>();
+        feed.onFailure((session, e) -> failures.add(session + ":" + e.getMessage()));
         feed.subscribe((s, b) -> { throw new IllegalStateException("boom"); });
         feed.onMessage(bar(2), ch.channel);
+        assertThat(failures).containsExactly("s1:boom");
         assertThat(ch.acks).containsExactly(2L);
+    }
+
+    @Test
+    void aBarHeldBeforeItsObserverFailedIsStillAcked() throws Exception {
+        AckRecorder ch = new AckRecorder();
+        BarFeed feed = new BarFeed();
+        feed.onFailure((session, e) -> { });
+        feed.subscribe((s, b) -> {
+            feed.hold();
+            throw new IllegalStateException("boom after hold");
+        });
+        feed.onMessage(bar(4), ch.channel);
+        assertThat(ch.acks).containsExactly(4L);
+        assertThat(feed.isHeld()).isFalse();
+    }
+
+    @Test
+    void anUnreadableBarStillNamesItsSessionWhenItCan() {
+        AckRecorder ch = new AckRecorder();
+        BarFeed feed = new BarFeed();
+        List<String> failures = new CopyOnWriteArrayList<>();
+        feed.onFailure((session, e) -> failures.add(session));
+        MessageProperties p = new MessageProperties();
+        p.setDeliveryTag(6);
+        feed.onMessage(new Message("{\"sessionId\":\"s9\",\"bar\":{\"close\":\"not a number\"}}".getBytes(), p),
+                ch.channel);
+        assertThat(failures).containsExactly("s9");
+        assertThat(ch.acks).containsExactly(6L);
     }
 }

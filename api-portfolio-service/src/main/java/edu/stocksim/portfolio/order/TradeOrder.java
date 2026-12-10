@@ -42,6 +42,11 @@ public abstract class TradeOrder implements OrderCommand {
                 simTime, status, p.cash());
     }
 
+    @Override
+    public Trade reject(Portfolio p) {
+        return trade(TradeStatus.REJECTED, p);
+    }
+
     /** A rejection for an order whose session has no portfolio. */
     public Trade rejectedWithoutPortfolio() {
         return new Trade(UUID.randomUUID().toString(), orderId, sessionId, side(), ticker, quantity, price,

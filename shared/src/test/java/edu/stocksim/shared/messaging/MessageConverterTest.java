@@ -15,6 +15,7 @@ import edu.stocksim.shared.messages.BarMessage;
 import edu.stocksim.shared.messages.CandidatesMessage;
 import edu.stocksim.shared.messages.OrderMessage;
 import edu.stocksim.shared.messages.PriceProcessedMessage;
+import edu.stocksim.shared.messages.SessionFailedMessage;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.api.Test;
@@ -51,7 +52,8 @@ class MessageConverterTest {
                 new CandidatesMessage("s1", T, List.of(new StockCandidate("AAPL", 0.5))),       // screening.candidates
                 new OrderMessage("s1|AAPL|" + T + "|BUY", "s1", OrderSide.BUY, "AAPL", 3, 1.5, T), // trade.orders
                 new PriceProcessedMessage("s1", "AAPL", T, 1.5),                               // price.processed
-                new Trade("t1", "o1", "s1", OrderSide.BUY, "AAPL", 3, 1.5, T, TradeStatus.FILLED, 9_995.5)); // trade.result
+                new Trade("t1", "o1", "s1", OrderSide.BUY, "AAPL", 3, 1.5, T, TradeStatus.FILLED, 9_995.5), // trade.result
+                new SessionFailedMessage("s1", "trading-service", "boom", T));                 // session.failed
     }
 
     @ParameterizedTest

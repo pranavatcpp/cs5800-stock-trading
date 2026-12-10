@@ -12,6 +12,9 @@ public interface OrderCommand {
     /** Applies the order to the portfolio; returns a FILLED or REJECTED trade. */
     Trade execute(Portfolio p);
 
+    /** A REJECTED trade that leaves the portfolio unchanged (e.g. its session has failed). */
+    Trade reject(Portfolio p);
+
     String getOrderId();
 
     String getSessionId();

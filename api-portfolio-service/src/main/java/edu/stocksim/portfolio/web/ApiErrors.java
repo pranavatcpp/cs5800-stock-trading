@@ -3,6 +3,7 @@ package edu.stocksim.portfolio.web;
 import edu.stocksim.portfolio.marketdata.MarketDataUnavailableException;
 import edu.stocksim.portfolio.session.InvalidSessionException;
 import edu.stocksim.portfolio.session.SessionNotFoundException;
+import edu.stocksim.portfolio.session.SessionStartFailedException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -33,6 +34,11 @@ public class ApiErrors {
 
     @ExceptionHandler(MarketDataUnavailableException.class)
     ResponseEntity<Map<String, String>> unavailable(MarketDataUnavailableException e) {
+        return error(HttpStatus.SERVICE_UNAVAILABLE, e.getMessage());
+    }
+
+    @ExceptionHandler(SessionStartFailedException.class)
+    ResponseEntity<Map<String, String>> notStarted(SessionStartFailedException e) {
         return error(HttpStatus.SERVICE_UNAVAILABLE, e.getMessage());
     }
 

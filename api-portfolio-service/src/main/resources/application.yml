@@ -22,7 +22,8 @@ market-data:
   base-url: ${MARKET_DATA_URL:http://localhost:8081}
 ---
 # Listener behaviour: one consumer per queue (keeps trade.orders / price.processed in order);
-# a failing message is retried, then dropped instead of being redelivered forever.
+# a failing message is retried, then its session is failed (FailSessionRecoverer) instead of
+# being dropped quietly or redelivered forever.
 spring:
   rabbitmq:
     listener:

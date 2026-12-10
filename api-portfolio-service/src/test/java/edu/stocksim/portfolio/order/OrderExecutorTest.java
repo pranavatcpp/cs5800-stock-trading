@@ -108,6 +108,25 @@ class OrderExecutorTest {
     }
 
     @Test
+    void anOrderQueuedWhenItsSessionFailedIsRejectedAndCompletedTradesAreKept() {
+        Trade before = executor.execute(TradeOrder.from(order("o1", OrderSide.BUY, 10, 100)));
+        portfolios.markFailed(new edu.stocksim.shared.messages.SessionFailedMessage("s1", "trading-service", "boom", T));
+
+        Trade after = executor.execute(TradeOrder.from(order("o2", OrderSide.BUY, 5, 100)));
+
+        assertThat(after.status()).isEqualTo(TradeStatus.REJECTED);
+        assertThat(after.cashAfter()).isEqualTo(9_000);
+        assertThat(portfolios.load("s1").cash()).isEqualTo(9_000);                 // unchanged
+        assertThat(portfolios.load("s1").positions().get("AAPL").quantity()).isEqualTo(10);
+        assertThat(trades.findBySession("s1")).containsExactly(before, after);     // completed trade kept
+        assertThat(publisher.messages(RabbitTopology.TRADE_RESULT)).containsExactly(before, after);
+
+        // A redelivery of the trade completed before the failure still re-sends its stored result.
+        assertThat(executor.execute(TradeOrder.from(order("o1", OrderSide.BUY, 10, 100)))).isEqualTo(before);
+        assertThat(portfolios.load("s1").cash()).isEqualTo(9_000);
+    }
+
+    @Test
     void rejectedOrdersAreRecordedAndReported() {
         Trade t = executor.execute(TradeOrder.from(order("o1", OrderSide.SELL, 1, 100)));
 

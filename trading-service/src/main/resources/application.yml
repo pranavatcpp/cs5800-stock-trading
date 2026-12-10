@@ -12,3 +12,16 @@ trading:
   buy-fraction: ${BUY_FRACTION:0.2}
   rescreen-every: ${RESCREEN_EVERY:5}
   orphan-timeout: ${ORPHAN_TIMEOUT:60s}
+---
+# Listener behaviour: a failing message is retried, then its session is failed
+# (FailSessionRecoverer) instead of being dropped quietly or redelivered forever.
+spring:
+  rabbitmq:
+    listener:
+      simple:
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          max-attempts: 3
+          initial-interval: 1s
+          multiplier: 2
