@@ -1,0 +1,5 @@
+@startuml 01_shared
+title 01 · Shared: domain objects, messaging, Observer interfaces
+!include _style.iuml
+!include parts/shared.iuml
+@enduml

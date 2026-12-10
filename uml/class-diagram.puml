@@ -1,0 +1,39 @@
+@startuml StockTradingSimulation_ClassDiagram
+' Full class diagram. Class definitions live in components/parts/*.iuml and are
+' shared with the per-component diagrams, so the two can't drift apart.
+title Stock Trading Simulation System: Class Diagram (7 patterns, 3 services)
+!include components/_style.iuml
+!include components/parts/shared.iuml
+!include components/parts/market-data.iuml
+!include components/parts/screening.iuml
+!include components/parts/trading-engine.iuml
+!include components/parts/trading-rules.iuml
+!include components/parts/portfolio.iuml
+
+' ===== Cross-component relationships =====
+' --- market data
+MarketDataPublisher --> MessagePublisher : market.bars
+MarketDataPublisher ..> SessionConfig : on session.started
+MarketDataSource ..> PriceBar : returns
+
+' --- trading service
+TradingEngine ..|> BarObserver
+TradingEngine --> BarFeed : hold() / release()
+TradingEngine ..> Trade : trade.result (own queue)
+TradingEngine o--> "1" StockScreener : screener for the intent
+TradingEngine --> RuleFactory : custom rules
+TradingEngine --> MessagePublisher : trade.orders, screening.candidates, price.processed
+TradingEngine ..> SessionConfig
+RuleBasedStrategy o--> "2" TradingCondition : buy / sell rules
+TradingCondition ..> MarketContext : reads
+
+' --- api & portfolio
+SessionService --> MessagePublisher : session.started
+MarketDataClient ..> CapabilitiesController : HTTP
+TradeResultPublisher ..|> TradeObserver
+TradeLogger ..|> TradeObserver
+OrderExecutor o--> "0..*" TradeObserver : notifies >
+TradeResultPublisher --> MessagePublisher : trade.result
+CandidateStore ..> StockCandidate : caches
+OrderExecutor ..> Trade : records
+@enduml

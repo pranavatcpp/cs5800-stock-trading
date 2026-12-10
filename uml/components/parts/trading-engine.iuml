@@ -1,0 +1,92 @@
+' ===== TRADING ENGINE (Observer + Strategy), inside the Trading Service =====
+package "trading-service :: engine" {
+  class TradingEngine <<Observer>> {
+    - config : SessionConfig
+    - feed : BarFeed
+    - screener : StockScreener
+    - strategy : TradingStrategy
+    - history : PriceHistory
+    - candidates : Set<String>
+    - cash : double
+    - positions : Map<String, Integer>
+    - awaitingResults : Set<String>
+    - buyFraction : double
+    - rescreenEvery : int
+    - publisher : MessagePublisher
+    + onSessionStarted(config : SessionConfig) : void
+    + onBar(bar : PriceBar) : void
+    + onTradeResult(trade : Trade) : void
+    - rescreen() : void
+    - currentBar : PriceBar
+    - evaluate(bar : PriceBar) : Signal
+    - sizeOrder(signal : Signal, ticker : String, price : double) : int
+    - sendOrder(side : OrderSide, ticker : String, qty : int, price : double) : void
+    - finishBar() : void
+  }
+  note top of TradingEngine
+    onBar: add to history -> rescreen every N bars (publish screening.candidates)
+    -> evaluate ONLY this bar's stock: owned -> sell rule (even if no longer a
+    candidate); not owned + candidate -> buy rule; otherwise nothing.
+    BUY/SELL -> trade.orders, feed.hold(), remember the order id.
+    HOLD -> finishBar() at once.
+    onTradeResult (own queue, so it runs while waiting): ignore unknown ids;
+    update cash + positions, remove the id; when none are left -> finishBar().
+    finishBar(): publish price.processed (ticker, time, close) -> feed.release().
+    Sizing: BUY = buyFraction x cash / price, SELL = whole position.
+    Order id = session + ticker + bar time + side (stable on redelivery).
+  end note
+
+  class PriceHistory {
+    - bars : Map<String, List<PriceBar>>
+    + add(bar : PriceBar) : void
+    + get(ticker : String) : List<PriceBar>
+  }
+  note bottom of PriceHistory
+    Only holds bars already received,
+    so decisions can't use the future.
+  end note
+
+  class MarketContext {
+    - ticker : String
+    - bars : List<PriceBar>
+    - positionQty : int
+    + current() : PriceBar
+    + sma(period : int) : double
+    + momentum(period : int) : double
+  }
+
+  interface TradingStrategy <<Strategy>> {
+    + decide(ctx : MarketContext) : Signal
+  }
+  abstract class RuleBasedStrategy <<Strategy>> implements TradingStrategy {
+    # buyRule : TradingCondition
+    # sellRule : TradingCondition
+    + decide(ctx : MarketContext) : Signal
+  }
+  note bottom of RuleBasedStrategy
+    decide(): if we own the stock -> SELL when
+    sellRule is true, else HOLD;
+    otherwise -> BUY when buyRule is true, else HOLD.
+  end note
+  class MovingAverageCrossoverStrategy <<Strategy>> extends RuleBasedStrategy {
+    - shortPeriod : int
+    - longPeriod : int
+  }
+  class MomentumStrategy <<Strategy>> extends RuleBasedStrategy {
+    - lookback : int
+  }
+  class CustomRuleStrategy <<Strategy>> extends RuleBasedStrategy {
+    + CustomRuleStrategy(buy : TradingCondition, sell : TradingCondition)
+  }
+  note right of TradingStrategy
+    <b>STRATEGY</b>
+    The buy/hold/sell algorithm is swappable.
+    Every strategy is a pair of rule trees
+    (buy rule, sell rule).
+  end note
+}
+
+TradingEngine o--> "1" TradingStrategy : current strategy
+TradingEngine *-- PriceHistory
+TradingEngine ..> MarketContext : builds
+TradingStrategy ..> MarketContext : reads

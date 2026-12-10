@@ -1,0 +1,13 @@
+skinparam classAttributeIconSize 0
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam defaultFontSize 12
+skinparam ClassBackgroundColor<<Adapter>> #FFE0E0
+skinparam ClassBackgroundColor<<Adaptee>> #FFE0E0
+skinparam ClassBackgroundColor<<Composite>> #FFF2CC
+skinparam ClassBackgroundColor<<Strategy>> #E8F5E9
+skinparam ClassBackgroundColor<<Template>> #F3E5F5
+skinparam ClassBackgroundColor<<Observer>> #FCE4EC
+skinparam ClassBackgroundColor<<Subject>> #FCE4EC
+skinparam ClassBackgroundColor<<Command>> #FFF3E0
+skinparam ClassBackgroundColor<<Chain>> #E0F2F1

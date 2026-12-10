@@ -1,0 +1,144 @@
+' ===== API & PORTFOLIO SERVICE (own REST API, Command, Observer) =====
+package "api-portfolio-service" {
+  class SessionController <<REST>> {
+    + createSession(req : SessionConfig) : String
+    + getCandidates(sessionId : String) : List<StockCandidate>
+    + getPortfolio(sessionId : String) : PortfolioView
+    + getTrades(sessionId : String) : List<Trade>
+  }
+  class SessionService {
+    - portfolios : PortfolioRepository
+    - marketData : MarketDataClient
+    - publisher : MessagePublisher
+    + start(config : SessionConfig) : String
+    - validateInterval(config : SessionConfig) : void
+  }
+  note bottom of SessionService
+    validateInterval(): the interval must suit the intent
+    (day trading = intraday only) AND marketData.check()
+    must say the API supports it; else 400.
+    Then: save session + portfolio (starting balance),
+    publish session.started.
+  end note
+  class MarketDataClient <<REST>> {
+    - baseUrl : String
+    + check(interval : BarInterval, from : DateTime, to : DateTime, mode : TradingMode) : SupportCheck
+  }
+  class CandidateStore {
+    - latest : Map<String, List<StockCandidate>>
+    + onCandidates(sessionId : String, list : List<StockCandidate>) : void
+    + get(sessionId : String) : List<StockCandidate>
+  }
+
+  interface OrderCommand <<Command>> {
+    + execute(p : Portfolio) : Trade
+    + getOrderId() : String
+  }
+  abstract class TradeOrder <<Command>> implements OrderCommand {
+    # orderId : String
+    # sessionId : String
+    # ticker : String
+    # quantity : int
+    # price : double
+  }
+  class BuyOrder <<Command>> extends TradeOrder {
+    + execute(p) : Trade
+  }
+  class SellOrder <<Command>> extends TradeOrder {
+    + execute(p) : Trade
+  }
+  note top of OrderCommand
+    <b>COMMAND</b>
+    Each trade.orders message becomes a BuyOrder / SellOrder:
+    queued (RabbitMQ), executed (OrderExecutor),
+    logged (trades table + TradeLogger).
+  end note
+
+  class OrderExecutor <<Invoker>> {
+    - portfolios : PortfolioRepository
+    - trades : TradeRepository
+    - observers : List<TradeObserver>
+    + onOrderMessage(msg : Message) : void
+    + onPriceMessage(msg : Message) : void
+    + execute(cmd : OrderCommand) : void
+    + addObserver(o : TradeObserver) : void
+    - notifyObservers(trade : Trade) : void
+  }
+  note right of OrderExecutor
+    Command <b>Invoker</b> + <b>OBSERVER</b> Subject.
+    execute(): if orderId is already in trades ->
+    re-notify with the stored trade (result is re-sent,
+    nothing executes twice). Otherwise ONE transaction:
+    cmd.execute(portfolio) -> FILLED / REJECTED,
+    save portfolio + trade; then notify observers.
+  end note
+
+  class Portfolio <<Receiver>> {
+    - sessionId : String
+    - cash : double
+    - realizedPnl : double
+    - positions : Map<String, Position>
+    + canBuy(qty : int, price : double) : boolean
+    + canSell(ticker : String, qty : int) : boolean
+    + buy(ticker : String, qty : int, price : double) : void
+    + sell(ticker : String, qty : int, price : double) : void
+  }
+  note bottom of Portfolio
+    Rejects buys beyond cash and sells beyond
+    owned shares; never goes negative.
+    sell() adds to realizedPnl in the same
+    transaction as the trade.
+  end note
+  class Position {
+    - ticker : String
+    - quantity : int
+    - avgCost : double
+  }
+
+  class TradeResultPublisher <<Observer>> {
+    - publisher : MessagePublisher
+    + onTrade(trade : Trade) : void
+  }
+  class TradeLogger <<Observer>> {
+    + onTrade(trade : Trade) : void
+  }
+  class PerformanceTracker {
+    - latestPrices : Map<String, Double>
+    - portfolios : PortfolioRepository
+    + onPriceProcessed(ticker : String, time : DateTime, close : double) : void
+    + report(sessionId : String) : PortfolioView
+  }
+  note bottom of PerformanceTracker
+    Fed by price.processed from Trading (same queue as
+    trade.orders), NOT by market.bars, so prices never run
+    ahead of the bars Trading has finished. Holdings are
+    valued even when no trades happen. report(): cash;
+    per holding shares, avg cost, latest price, market value,
+    unrealized P&L; realized P&L; equity.
+  end note
+
+  interface PortfolioRepository {
+    + create(config : SessionConfig) : void
+    + load(sessionId : String) : Portfolio
+    + save(p : Portfolio) : void
+  }
+  interface TradeRepository {
+    + findByOrderId(orderId : String) : Trade
+    + save(t : Trade) : void
+    + findBySession(sessionId : String) : List<Trade>
+  }
+}
+
+SessionController --> SessionService
+SessionController --> CandidateStore
+SessionController --> PerformanceTracker : getPortfolio
+SessionController --> TradeRepository
+SessionService --> PortfolioRepository
+SessionService --> MarketDataClient : check interval
+OrderExecutor ..> OrderCommand : executes
+OrderExecutor --> PortfolioRepository
+OrderExecutor --> TradeRepository
+OrderCommand ..> Portfolio : acts on
+Portfolio *-- "0..*" Position
+PerformanceTracker --> PortfolioRepository
+OrderExecutor --> PerformanceTracker : price.processed\n(same queue, in order)

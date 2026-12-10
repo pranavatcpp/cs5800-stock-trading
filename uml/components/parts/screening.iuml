@@ -1,0 +1,64 @@
+' ===== SCREENING (Template Method + Chain of Responsibility), inside the Trading Service =====
+package "trading-service :: screening" {
+  abstract class StockScreener <<Template>> {
+    # chain : ScreenCheck
+    + {final} screen(history : Map<String, List<PriceBar>>) : List<StockCandidate>
+    # filter(history : Map<String, List<PriceBar>>) : List<String>
+    # {abstract} buildChain() : ScreenCheck
+    # {abstract} score(bars : List<PriceBar>) : double
+    # rank(candidates : List<StockCandidate>) : List<StockCandidate>
+  }
+  class LongTermScreener <<Template>> extends StockScreener {
+    # buildChain() : ScreenCheck
+    # score(bars) : double
+  }
+  class ShortTermScreener <<Template>> extends StockScreener {
+    # buildChain() : ScreenCheck
+    # score(bars) : double
+  }
+  class DayTradingScreener <<Template>> extends StockScreener {
+    # buildChain() : ScreenCheck
+    # score(bars) : double
+  }
+  note right of StockScreener
+    <b>TEMPLATE METHOD</b>
+    screen() is fixed: filter -> score -> rank.
+    Subclasses only change buildChain() and score().
+    Screening finds stocks to <b>buy</b> only;
+    it never decides sells.
+  end note
+
+  abstract class ScreenCheck <<Chain>> {
+    - next : ScreenCheck
+    + setNext(next : ScreenCheck) : ScreenCheck
+    + handle(bars : List<PriceBar>) : boolean
+    # {abstract} passes(bars : List<PriceBar>) : boolean
+  }
+  class LiquidityCheck <<Chain>> extends ScreenCheck {
+    - minAvgVolume : long
+    # passes(bars) : boolean
+  }
+  class PriceRangeCheck <<Chain>> extends ScreenCheck {
+    - minPrice : double
+    - maxPrice : double
+    # passes(bars) : boolean
+  }
+  class TrendCheck <<Chain>> extends ScreenCheck {
+    - lookback : int
+    # passes(bars) : boolean
+  }
+  note bottom of ScreenCheck
+    <b>CHAIN OF RESPONSIBILITY</b>
+    handle(): if !passes() -> reject;
+    else pass to next (accept at the end).
+  end note
+
+  class StockCandidate {
+    - ticker : String
+    - score : double
+  }
+}
+
+StockScreener o--> "1" ScreenCheck : chain head
+ScreenCheck o--> "0..1" ScreenCheck : next
+StockScreener ..> StockCandidate : produces

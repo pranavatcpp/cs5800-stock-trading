@@ -1,0 +1,23 @@
+@startuml 04_trading_engine
+title 04 · Trading Service: Engine (Observer + Strategy)
+!include _style.iuml
+!include parts/trading-engine.iuml
+
+interface BarObserver <<External>>
+abstract class StockScreener <<External>>
+class RuleFactory <<External>>
+interface MessagePublisher <<External>>
+class SessionConfig <<External>>
+interface TradingCondition <<External>>
+class BarFeed <<External>>
+class Trade <<External>>
+
+TradingEngine ..|> BarObserver
+TradingEngine --> BarFeed : hold() / release()
+TradingEngine ..> Trade : trade.result (own queue)
+TradingEngine o--> "1" StockScreener : screener for the intent
+TradingEngine --> RuleFactory : custom rules
+TradingEngine --> MessagePublisher : trade.orders, screening.candidates, price.processed
+TradingEngine ..> SessionConfig
+RuleBasedStrategy o--> "2" TradingCondition : buy / sell rules
+@enduml

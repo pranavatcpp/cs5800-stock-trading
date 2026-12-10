@@ -1,0 +1,71 @@
+' ===== MARKET DATA SERVICE (Adapter) =====
+package "market-data-service" {
+  interface MarketDataSource <<Adapter>> {
+    + getBars(ticker : String, interval : BarInterval, from : DateTime, to : DateTime) : List<PriceBar>
+    + getLatest(ticker : String, interval : BarInterval) : PriceBar
+    + supports(interval : BarInterval, from : DateTime, to : DateTime) : SupportCheck
+  }
+  class HistoricalDataAdapter <<Adapter>> implements MarketDataSource {
+    - apiClient : PublicStockApiClient
+    - maxLookback : Map<BarInterval, Duration>
+    + getBars(ticker, interval, from, to) : List<PriceBar>
+    + getLatest(ticker, interval) : PriceBar
+    + supports(interval, from, to) : SupportCheck
+    - toApiInterval(i : BarInterval) : String
+    - toPriceBar(raw : JsonNode) : PriceBar
+  }
+  class LiveDataAdapter <<Adapter>> implements MarketDataSource {
+    - apiClient : PublicStockApiClient
+    + getBars(ticker, interval, from, to) : List<PriceBar>
+    + getLatest(ticker, interval) : PriceBar
+    + supports(interval, from, to) : SupportCheck
+    - toApiInterval(i : BarInterval) : String
+    - toPriceBar(raw : JsonNode) : PriceBar
+  }
+  class PublicStockApiClient <<Adaptee>> {
+    - apiKey : String
+    - baseUrl : String
+    + fetchBars(symbol : String, apiInterval : String, from : DateTime, to : DateTime) : JsonNode
+    + fetchLatest(symbol : String, apiInterval : String) : JsonNode
+  }
+  note right of PublicStockApiClient
+    <b>ADAPTER</b>
+    Adaptee = the open public stock API (raw JSON,
+    its own interval names and history limits).
+    Adapters convert to PriceBar and BarInterval,
+    and know which intervals/ranges the API supports.
+  end note
+
+  class SupportCheck {
+    - supported : boolean
+    - reason : String
+  }
+
+  class CapabilitiesController <<REST>> {
+    + check(interval : BarInterval, from : DateTime, to : DateTime, mode : TradingMode) : SupportCheck
+  }
+  note bottom of CapabilitiesController
+    GET /capabilities/check, called by
+    API & Portfolio before creating a session.
+  end note
+
+  class MarketDataPublisher {
+    - sources : Map<TradingMode, MarketDataSource>
+    - publisher : MessagePublisher
+    + onSessionStarted(config : SessionConfig) : void
+    - replay(config : SessionConfig) : void
+    - streamLive(config : SessionConfig) : void
+  }
+  note bottom of MarketDataPublisher
+    Publishes bars for EVERY session ticker at the
+    session's interval. Historical: in time order
+    (the queue acts as the clock -> no look-ahead).
+    Live: polls the API once per interval.
+  end note
+}
+
+HistoricalDataAdapter --> PublicStockApiClient : adapts >
+LiveDataAdapter --> PublicStockApiClient : adapts >
+MarketDataPublisher o--> "2" MarketDataSource : one per mode
+CapabilitiesController --> MarketDataSource : supports()
+MarketDataSource ..> SupportCheck : returns

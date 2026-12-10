@@ -1,0 +1,9 @@
+@startuml 03_trading_screening
+title 03 · Trading Service: Screening (Template Method + Chain of Responsibility)
+!include _style.iuml
+!include parts/screening.iuml
+
+class TradingEngine <<External>>
+
+TradingEngine o--> "1" StockScreener : screener for the intent
+@enduml

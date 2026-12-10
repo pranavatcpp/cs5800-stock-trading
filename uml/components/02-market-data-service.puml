@@ -1,0 +1,15 @@
+@startuml 02_market_data_service
+title 02 · Market Data Service (Adapter)
+!include _style.iuml
+!include parts/market-data.iuml
+
+interface MessagePublisher <<External>>
+class PriceBar <<External>>
+class SessionConfig <<External>>
+class MarketDataClient <<External>>
+
+MarketDataClient ..> CapabilitiesController : HTTP (from API & Portfolio)
+MarketDataPublisher --> MessagePublisher : market.bars
+MarketDataPublisher ..> SessionConfig : on session.started
+MarketDataSource ..> PriceBar : returns
+@enduml

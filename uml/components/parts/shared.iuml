@@ -1,0 +1,112 @@
+' ===== SHARED: domain objects, messaging, Observer interfaces =====
+package "shared" {
+  enum TradingMode {
+    HISTORICAL
+    LIVE
+  }
+  enum TradingIntent {
+    LONG_TERM
+    SHORT_TERM
+    DAY_TRADING
+  }
+  enum BarInterval {
+    MIN_1
+    MIN_5
+    MIN_15
+    HOUR_1
+    DAY_1
+    + isIntraday() : boolean
+  }
+  enum Signal {
+    BUY
+    HOLD
+    SELL
+  }
+  enum OrderSide {
+    BUY
+    SELL
+  }
+  enum TradeStatus {
+    FILLED
+    REJECTED
+  }
+
+  class PriceBar {
+    - ticker : String
+    - time : DateTime
+    - interval : BarInterval
+    - open : double
+    - high : double
+    - low : double
+    - close : double
+    - volume : long
+  }
+  class Trade {
+    - tradeId : String
+    - orderId : String
+    - side : OrderSide
+    - ticker : String
+    - quantity : int
+    - price : double
+    - status : TradeStatus
+    - cashAfter : double
+  }
+  class SessionConfig {
+    - sessionId : String
+    - mode : TradingMode
+    - intent : TradingIntent
+    - interval : BarInterval
+    - tickers : List<String>
+    - startDate : DateTime
+    - endDate : DateTime
+    - startingBalance : double
+    - strategyName : String
+    - rules : RuleSpec
+  }
+  note bottom of SessionConfig
+    Body of POST /sessions and
+    payload of session.started.
+  end note
+
+  interface MessagePublisher {
+    + publish(routingKey : String, message : Object) : void
+  }
+  class RabbitMqPublisher implements MessagePublisher {
+    - channel : Channel
+    - exchange : String
+    + publish(routingKey, message) : void
+  }
+
+  interface BarObserver <<Observer>> {
+    + onBar(bar : PriceBar) : void
+  }
+  class BarFeed <<Subject>> {
+    - observers : List<BarObserver>
+    - currentDelivery : long
+    - held : boolean
+    + subscribe(o : BarObserver) : void
+    + onMessage(msg : Message) : void
+    + hold() : void
+    + release() : void
+    - notifyObservers(bar : PriceBar) : void
+  }
+  note bottom of BarFeed
+    <b>OBSERVER</b> (Subject)
+    Listens on the market.bars queue (prefetch 1,
+    manual ack). After notifying observers it acks
+    the bar, unless an observer called hold();
+    then it acks on release(). Unacked = RabbitMQ
+    sends no next bar.
+  end note
+
+  interface TradeObserver <<Observer>> {
+    + onTrade(trade : Trade) : void
+  }
+}
+
+BarFeed o--> "0..*" BarObserver : notifies >
+BarObserver ..> PriceBar
+TradeObserver ..> Trade
+SessionConfig --> TradingMode
+SessionConfig --> TradingIntent
+SessionConfig --> BarInterval

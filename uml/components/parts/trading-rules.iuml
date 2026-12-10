@@ -1,0 +1,44 @@
+' ===== TRADING RULES (Composite), inside the Trading Service =====
+package "trading-service :: rules" {
+  interface TradingCondition <<Composite>> {
+    + evaluate(ctx : MarketContext) : boolean
+  }
+  abstract class CompositeCondition <<Composite>> implements TradingCondition {
+    # children : List<TradingCondition>
+    + add(c : TradingCondition) : CompositeCondition
+  }
+  class AndCondition <<Composite>> extends CompositeCondition {
+    + evaluate(ctx) : boolean
+  }
+  class OrCondition <<Composite>> extends CompositeCondition {
+    + evaluate(ctx) : boolean
+  }
+  class PriceDropCondition <<Composite>> implements TradingCondition {
+    - pctDrop : double
+    + evaluate(ctx) : boolean
+  }
+  class VolumeIncreaseCondition <<Composite>> implements TradingCondition {
+    - pctIncrease : double
+    + evaluate(ctx) : boolean
+  }
+  class MomentumImprovesCondition <<Composite>> implements TradingCondition {
+    - period : int
+    + evaluate(ctx) : boolean
+  }
+  class RuleFactory {
+    + fromSpec(spec : RuleSpec) : TradingCondition
+  }
+  note bottom of RuleFactory
+    Builds the tree from the JSON
+    rules sent with POST /sessions.
+  end note
+  note top of CompositeCondition
+    <b>COMPOSITE</b>
+    "buy when price drops AND (volume increases OR momentum improves)"
+    = AndCondition( PriceDrop, OrCondition( VolumeIncrease, MomentumImproves ) )
+    Single conditions and groups share evaluate().
+  end note
+}
+
+CompositeCondition o--> "1..*" TradingCondition : children
+RuleFactory ..> TradingCondition : creates >

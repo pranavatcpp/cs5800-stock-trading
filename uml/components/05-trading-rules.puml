@@ -1,0 +1,11 @@
+@startuml 05_trading_rules
+title 05 · Trading Service: Rules (Composite)
+!include _style.iuml
+!include parts/trading-rules.iuml
+
+class MarketContext <<External>>
+abstract class RuleBasedStrategy <<External>>
+
+TradingCondition ..> MarketContext : reads
+RuleBasedStrategy o--> "2" TradingCondition : buy / sell rules
+@enduml

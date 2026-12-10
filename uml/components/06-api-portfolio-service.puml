@@ -1,0 +1,20 @@
+@startuml 06_api_portfolio_service
+title 06 · API & Portfolio Service (own REST API, Command, Observer)
+!include _style.iuml
+!include parts/portfolio.iuml
+
+interface MessagePublisher <<External>>
+interface TradeObserver <<External>>
+class StockCandidate <<External>>
+class Trade <<External>>
+class CapabilitiesController <<External>>
+
+SessionService --> MessagePublisher : session.started
+MarketDataClient ..> CapabilitiesController : HTTP
+TradeResultPublisher ..|> TradeObserver
+TradeLogger ..|> TradeObserver
+OrderExecutor o--> "0..*" TradeObserver : notifies >
+TradeResultPublisher --> MessagePublisher : trade.result
+CandidateStore ..> StockCandidate : caches
+OrderExecutor ..> Trade : records
+@enduml

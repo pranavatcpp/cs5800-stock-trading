@@ -1,0 +1,49 @@
+@startuml 00_Overview
+title 00 · System Overview (3 services + RabbitMQ)
+skinparam shadowing false
+skinparam componentStyle rectangle
+skinparam defaultFontSize 12
+
+actor User
+component "Dashboard (UI)" as UI
+component "Market Data Service\n<<Adapter>>" as MD
+component "Trading Service\n<<Template Method, Chain of Resp.,\nStrategy, Composite, Observer>>" as TS
+component "API & Portfolio Service\n<<REST API, Command, Observer>>" as AP
+cloud "Public Stock API" as API
+database "Database\n(sessions, portfolios,\npositions, trades)" as DB
+queue "RabbitMQ\n(exchange: trading)" as MQ
+
+User --> UI
+UI --> AP : REST
+MD --> API : HTTP
+AP --> MD : REST: interval supported?\n(before creating a session)
+AP --> DB : 1 transaction per order
+
+AP ..> MQ : session.started
+MQ ..> MD : session.started
+MQ ..> TS : session.started
+MD ..> MQ : market.bars (in date order)
+MQ ..> TS : market.bars\n(prefetch 1, ack after results)
+TS ..> MQ : trade.orders, price.processed,\nscreening.candidates
+MQ ..> AP : trade.orders + price.processed (same queue),\nscreening.candidates
+AP ..> MQ : trade.result
+MQ ..> TS : trade.result
+
+note bottom of TS
+  No look-ahead: bars arrive in time order, one at a time,
+  so a decision on bar t never sees bar t+1.
+  Only the bar's own stock is evaluated:
+  owned -> sell rule; candidate -> buy rule.
+  After sending orders, bar t stays unacked until every
+  trade.result arrives (results use their own queue),
+  so RabbitMQ holds bar t+1 back. Hold -> finish at once.
+  Finishing a bar: publish price.processed, then ack,
+  so Portfolio's prices never run ahead of Trading.
+end note
+
+legend right
+  |= Arrow |= Meaning |
+  | solid --> | synchronous call (REST / HTTP / DB) |
+  | dashed ..> | async message via RabbitMQ (routing key on label) |
+endlegend
+@enduml
