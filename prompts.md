@@ -78,3 +78,6 @@ scaffold Maven modules, shared domain and infra
 
 ## prompt 11
 Alpaca adapter, capabilities check, bar publisher build these 
+
+## prompt 12
+rules and strategies and screening
