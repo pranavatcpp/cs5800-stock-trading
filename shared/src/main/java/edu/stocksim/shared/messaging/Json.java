@@ -17,6 +17,17 @@ public final class Json {
             .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
             .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 
+    /**
+     * Packages whose classes may be named in a message's {@code __TypeId__} header.
+     * Spring AMQP matches these EXACTLY (sub-packages are not included), so every package
+     * that holds a message payload must be listed. MessageConverterTest round-trips each
+     * payload type through the header path to catch a missing one.
+     */
+    static final String[] TRUSTED_PACKAGES = {
+            "edu.stocksim.shared.domain",     // SessionConfig, Trade
+            "edu.stocksim.shared.messages",   // BarMessage, OrderMessage, PriceProcessedMessage, CandidatesMessage
+    };
+
     private Json() {
     }
 
@@ -32,7 +43,7 @@ public final class Json {
         Jackson2JsonMessageConverter converter = new Jackson2JsonMessageConverter(MAPPER);
         DefaultJackson2JavaTypeMapper typeMapper = new DefaultJackson2JavaTypeMapper();
         typeMapper.setTypePrecedence(Jackson2JavaTypeMapper.TypePrecedence.INFERRED);
-        typeMapper.setTrustedPackages("edu.stocksim.shared");
+        typeMapper.setTrustedPackages(TRUSTED_PACKAGES);
         converter.setJavaTypeMapper(typeMapper);
         return converter;
     }

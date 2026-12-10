@@ -82,3 +82,6 @@ rules and strategies and screening
 
 ## prompt 13 
 add the trading engine, bar/result consumers and order flow
+
+## prompt 14
+API & Portfolio: the REST API, order execution, the dashboard, Docker Compose and the acceptance tests
