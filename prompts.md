@@ -68,8 +68,6 @@ fix these
 4. day trading needs intraday historical data, not just daily prices. add an interval option and check that the api supports it
 update the architecture and umls to match
 
-# session 2
-
 ## prompt 9 
 Using the UML files, architecture.md and design- pattern.md plan this application and save the plan as an md file (plan mode)
 
@@ -81,3 +79,6 @@ Alpaca adapter, capabilities check, bar publisher build these
 
 ## prompt 12
 rules and strategies and screening
+
+## prompt 13 
+add the trading engine, bar/result consumers and order flow

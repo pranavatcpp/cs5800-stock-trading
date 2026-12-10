@@ -11,3 +11,4 @@ spring:
 trading:
   buy-fraction: ${BUY_FRACTION:0.2}
   rescreen-every: ${RESCREEN_EVERY:5}
+  orphan-timeout: ${ORPHAN_TIMEOUT:60s}
