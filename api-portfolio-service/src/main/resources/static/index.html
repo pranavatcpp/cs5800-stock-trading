@@ -7,107 +7,171 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header>
-  <h1>Stock Trading Simulator</h1>
-  <p class="sub">Paper trading with virtual money. Historical replay or live data.</p>
+<header class="top">
+  <div>
+    <h1>Stock Trading Simulator</h1>
+    <p class="lead">Practise trading with virtual money on historical or live market data.</p>
+  </div>
+  <ol class="steps" aria-label="Steps">
+    <li id="step-1" class="active" data-section="setup" role="link" tabindex="0" title="Go to this section"><span>1</span>Set up</li>
+    <li id="step-2" data-section="preview" role="link" tabindex="0" title="Go to this section"><span>2</span>Stocks &amp; strategy</li>
+    <li id="step-3" data-section="results" role="link" tabindex="0" title="Go to this section"><span>3</span>Results</li>
+  </ol>
 </header>
 
 <main>
-  <section class="card" id="start">
-    <h2>1 · Start a session</h2>
-    <form id="session-form">
-      <div class="grid">
-        <label>Starting balance ($)
-          <input name="balance" type="number" min="1" step="any" value="100000" required>
-        </label>
-        <label>Mode
-          <select name="mode">
-            <option value="HISTORICAL">Historical simulation</option>
-            <option value="LIVE">Live paper trading</option>
-          </select>
-        </label>
-        <label>Intent
-          <select name="intent">
-            <option value="LONG_TERM">Long-term investing</option>
-            <option value="SHORT_TERM" selected>Short-term trading</option>
-            <option value="DAY_TRADING">Day trading</option>
-          </select>
-        </label>
-        <label>Bar interval
-          <select name="interval"></select>
-        </label>
-        <label class="wide">Tickers (comma-separated)
-          <input name="tickers" value="AAPL, MSFT, NVDA" required>
-        </label>
-        <label class="dates">Start date
-          <input name="start_date" type="date" value="2024-01-01">
-        </label>
-        <label class="dates">End date
-          <input name="end_date" type="date" value="2024-12-31">
-        </label>
-        <label>Strategy
-          <select name="strategy">
-            <option value="ma-crossover">Moving-average crossover</option>
-            <option value="momentum">Momentum</option>
-            <option value="custom">Custom AND/OR rules</option>
-          </select>
-        </label>
+  <!-- 1 · Setup -->
+  <section class="card" id="setup" aria-labelledby="setup-title">
+    <div class="card-head">
+      <div>
+        <h2 id="setup-title"><span class="num">1</span>Set up the simulation</h2>
+        <p class="hint">Choose your money, data and trading style, or load the demo.</p>
       </div>
-      <label id="rules-box" hidden>Rules (JSON: buy and sell rule trees)
-        <textarea name="rules" rows="9" spellcheck="false"></textarea>
-      </label>
+      <button type="button" id="demo-btn" class="secondary">Load demo setup</button>
+    </div>
+
+    <div id="demo-note" class="notice info" role="status" hidden>
+      <strong>Demo setup loaded.</strong>
+      <span>$100,000 · 2024 historical replay of demo stocks AAA, BBB, CCC and DDD (needs <code>MARKET_DATA_SOURCE=fixture</code>) · momentum strategy.
+        Next: press <b>Start simulation</b>.</span>
+    </div>
+
+    <form id="session-form" novalidate>
+      <div class="field-groups">
+        <fieldset>
+          <legend>Money &amp; data</legend>
+          <label>Starting balance
+            <span class="prefix"><span>$</span><input name="balance" type="number" min="1" step="any" value="100000" required></span>
+          </label>
+          <label>Market data
+            <select name="mode">
+              <option value="HISTORICAL">Historical replay</option>
+              <option value="LIVE">Live paper trading</option>
+            </select>
+          </label>
+          <div class="row dates">
+            <label>From <input name="start_date" type="date" value="2024-01-01"></label>
+            <label>To <input name="end_date" type="date" value="2024-12-31"></label>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Trading style</legend>
+          <label>Intent
+            <select name="intent">
+              <option value="LONG_TERM">Long-term investing</option>
+              <option value="SHORT_TERM" selected>Short-term trading</option>
+              <option value="DAY_TRADING">Day trading</option>
+            </select>
+          </label>
+          <label id="interval-field">Price bars
+            <select name="interval"></select>
+          </label>
+          <label>Strategy
+            <select name="strategy">
+              <option value="ma-crossover">Moving-average crossover</option>
+              <option value="momentum">Momentum</option>
+              <option value="custom">Custom AND/OR rules</option>
+            </select>
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Stocks</legend>
+          <label>Tickers to consider
+            <input name="tickers" value="AAPL, MSFT, NVDA" autocomplete="off" required>
+          </label>
+          <p class="hint small">Separate with commas. The simulator screens these and only buys the ones that pass.</p>
+        </fieldset>
+      </div>
+
+      <details id="rules-box" hidden>
+        <summary>Edit custom rules (advanced)</summary>
+        <p class="hint small">Buy and sell rule trees in JSON. The readable version appears in step 2.</p>
+        <textarea name="rules" rows="10" spellcheck="false"></textarea>
+      </details>
+
       <div class="actions">
-        <button type="submit">Start paper trading</button>
-        <button type="button" id="fixture-btn" class="ghost" title="Fixture tickers, for MARKET_DATA_SOURCE=fixture">Use demo tickers</button>
-        <span id="form-error" class="error" role="alert"></span>
+        <button type="submit" id="start-btn" class="primary">Start simulation</button>
+        <span id="form-error" class="field-error" role="alert"></span>
       </div>
     </form>
   </section>
 
-  <section class="card" id="session" hidden>
-    <div class="session-head">
-      <h2>Session <code id="session-id"></code></h2>
-      <span id="session-desc" class="sub"></span>
-      <span id="status" class="pill">running</span>
+  <!-- 2 · Stocks & strategy -->
+  <section class="card" id="preview" aria-labelledby="preview-title">
+    <div class="card-head">
+      <div>
+        <h2 id="preview-title"><span class="num">2</span>Stocks &amp; strategy</h2>
+        <p class="hint" id="preview-hint">A preview of how the simulator will pick stocks and trade them.</p>
+      </div>
     </div>
 
-    <div id="failure" class="failure" role="alert" hidden>
-      <strong>Simulation stopped: an error occurred</strong>
-      <span id="failure-reason"></span>
-      <span id="failure-meta" class="sub"></span>
+    <div class="split">
+      <div class="panel">
+        <h3>Strategy: <span id="strategy-name"></span></h3>
+        <p id="strategy-summary" class="body"></p>
+        <dl class="rules">
+          <dt class="buy">Buy when</dt><dd id="strategy-buy"></dd>
+          <dt class="sell">Sell when</dt><dd id="strategy-sell"></dd>
+        </dl>
+        <p class="hint small" id="strategy-note"></p>
+      </div>
+
+      <div class="panel">
+        <h3>Selected stocks</h3>
+        <p class="hint small" id="screen-criteria"></p>
+        <table id="candidates" class="table">
+          <thead><tr><th>Stock</th><th>Why it was selected</th><th>When</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3 · Results -->
+  <section class="card" id="results" aria-labelledby="results-title">
+    <div class="card-head">
+      <div>
+        <h2 id="results-title"><span class="num">3</span>Results</h2>
+        <p class="hint" id="session-desc">Start a simulation to see your portfolio here.</p>
+      </div>
+      <span id="status" class="pill idle">not started</span>
+    </div>
+
+    <div id="progress" class="progress" hidden>
+      <div class="bar"><div id="progress-fill"></div></div>
+      <span id="progress-text" class="small"></span>
+    </div>
+
+    <div id="banner" class="notice" role="status" hidden>
+      <strong id="banner-title"></strong>
+      <span id="banner-text"></span>
+      <span id="banner-meta" class="small"></span>
     </div>
 
     <div class="stats">
-      <div><span>Equity</span><strong id="equity">–</strong></div>
-      <div><span>Cash</span><strong id="cash">–</strong></div>
-      <div><span>Realized P&amp;L</span><strong id="realized">–</strong></div>
-      <div><span>Unrealized P&amp;L</span><strong id="unrealized">–</strong></div>
-      <div><span>Return</span><strong id="return">–</strong></div>
-      <div><span>Prices as of</span><strong id="asof">–</strong></div>
+      <div class="stat main"><span>Total value</span><strong id="equity">–</strong><small id="start-bal"></small></div>
+      <div class="stat"><span>Return</span><strong id="return">–</strong></div>
+      <div class="stat"><span>Cash</span><strong id="cash">–</strong></div>
+      <div class="stat"><span>Realized profit / loss</span><strong id="realized">–</strong></div>
+      <div class="stat"><span>Unrealized profit / loss</span><strong id="unrealized">–</strong></div>
     </div>
 
-    <div class="columns">
-      <div>
-        <h3>Holdings</h3>
-        <table id="holdings">
-          <thead><tr><th>Ticker</th><th>Shares</th><th>Avg cost</th><th>Latest</th><th>Value</th><th>Unrealized</th></tr></thead>
-          <tbody></tbody>
-        </table>
-        <h3>Candidates <span class="sub">(passed screening)</span></h3>
-        <table id="candidates">
-          <thead><tr><th>#</th><th>Ticker</th><th>Score</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-      <div>
-        <h3>Trade history <span class="sub" id="trade-count"></span></h3>
-        <div class="scroll">
-          <table id="trades">
-            <thead><tr><th>Bar time</th><th>Side</th><th>Ticker</th><th>Qty</th><th>Price</th><th>Status</th><th>Cash after</th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
-      </div>
+    <h3>Holdings</h3>
+    <div class="scroll">
+      <table id="holdings" class="table">
+        <thead><tr><th>Stock</th><th class="r">Shares</th><th class="r">Avg cost</th><th class="r">Latest price</th><th class="r">Value</th><th class="r">Unrealized</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <h3>Trade history <span class="hint" id="trade-count"></span></h3>
+    <div class="scroll">
+      <table id="trades" class="table">
+        <thead><tr><th>Date</th><th>Action</th><th>Stock</th><th class="r">Shares</th><th class="r">Price</th><th class="r">Total</th><th>Result</th><th class="r">Cash after</th></tr></thead>
+        <tbody></tbody>
+      </table>
     </div>
   </section>
 </main>

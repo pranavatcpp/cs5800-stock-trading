@@ -67,6 +67,13 @@ public class SessionController {
         return candidates.get(id);
     }
 
+    /** Every stock screening selected during the session, with its most recent score and rank. */
+    @GetMapping("/{id}/selections")
+    public List<CandidateStore.Selection> getSelections(@PathVariable("id") String id) {
+        getSession(id);
+        return candidates.selections(id);
+    }
+
     @GetMapping("/{id}/portfolio")
     public PortfolioView getPortfolio(@PathVariable("id") String id) {
         PortfolioView view = performance.report(id);

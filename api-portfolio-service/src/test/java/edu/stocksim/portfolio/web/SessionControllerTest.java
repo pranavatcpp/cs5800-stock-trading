@@ -119,7 +119,7 @@ class SessionControllerTest {
 
     @Test
     void unknownSessionsAre404() throws Exception {
-        for (String path : List.of("", "/portfolio", "/trades", "/candidates", "/status")) {
+        for (String path : List.of("", "/portfolio", "/trades", "/candidates", "/selections", "/status")) {
             mvc.perform(get("/sessions/nope" + path)).andExpect(status().isNotFound());
         }
     }
@@ -175,5 +175,34 @@ class SessionControllerTest {
                 .andExpect(jsonPath("$[1].status").value("REJECTED"));
         mvc.perform(get("/sessions/" + id + "/candidates"))
                 .andExpect(jsonPath("$[0].ticker").value("AAPL"));
+    }
+
+    @Test
+    void selectionsKeepEveryPickedStockAfterTheLatestScreeningDropsIt() throws Exception {
+        String id = create();
+        Instant jan = Instant.parse("2024-01-10T00:00:00Z"), feb = Instant.parse("2024-02-10T00:00:00Z");
+        candidates.onCandidates(id, jan, List.of(new StockCandidate("AAPL", 0.12), new StockCandidate("MSFT", 0.05)));
+        candidates.onCandidates(id, feb, List.of(new StockCandidate("MSFT", 0.08)));
+
+        mvc.perform(get("/sessions/" + id + "/candidates"))
+                .andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(get("/sessions/" + id + "/selections"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].ticker").value("MSFT"))
+                .andExpect(jsonPath("$[0].current").value(true))
+                .andExpect(jsonPath("$[0].rank").value(1))
+                .andExpect(jsonPath("$[0].score").value(0.08))
+                .andExpect(jsonPath("$[0].asOf").value("2024-02-10T00:00:00Z"))
+                .andExpect(jsonPath("$[1].ticker").value("AAPL"))
+                .andExpect(jsonPath("$[1].current").value(false))
+                .andExpect(jsonPath("$[1].score").value(0.12))
+                .andExpect(jsonPath("$[1].asOf").value("2024-01-10T00:00:00Z"));
+
+        candidates.onCandidates(id, Instant.parse("2024-03-10T00:00:00Z"), List.of());
+        mvc.perform(get("/sessions/" + id + "/selections"))
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].ticker").value("MSFT"))
+                .andExpect(jsonPath("$[0].current").value(false));
     }
 }

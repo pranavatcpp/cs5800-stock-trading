@@ -102,7 +102,7 @@ Each service owns one job and its data. No service reads another service's data 
   - for each holding: shares, average cost, latest price, market value and unrealized profit or loss;
   - realized profit or loss;
   - total equity.
-- Keeps the latest `screening.candidates` for each session, for the dashboard.
+- Keeps the latest `screening.candidates` for each session, and every stock that was ever selected with its most recent score, rank and date, for the dashboard. A replay can end on a screening that selects nothing, so the latest list alone would hide the stocks that were picked and traded.
 - **Session status:** each session is `RUNNING` until any service reports `session.failed`. It is then `FAILED`, with the service that failed, the reason and the time. The first failure is kept. `GET /sessions/{id}/status` returns this, and the dashboard shows a red "Simulation stopped" banner with the reason and stops polling.
   - If an order or price message still fails after its retries, the session fails instead of the message being dropped. That `session.failed` also releases the bar Trading holds while it waits for that order's result.
   - If `session.started` can't be published, the saved session is marked `FAILED` and `POST /sessions` returns `503`, instead of a session that shows as running while nothing happens.
@@ -165,7 +165,8 @@ API & Portfolio's order queue is bound to both `trade.orders` and `price.process
 |---|---|---|
 | `POST` | `/sessions` | Start: `{ balance, mode, intent, interval, tickers, start_date?, end_date?, strategy, rules? }`. `400` if the interval doesn't suit the intent or the API doesn't support it. `503` if Market Data is down or the session could not be started (the session is then marked `FAILED`) |
 | `GET` | `/sessions/{id}/status` | `RUNNING`, or `FAILED` with `failedBy`, `error` and `failedAt` |
-| `GET` | `/sessions/{id}/candidates` | Stocks that passed screening |
+| `GET` | `/sessions/{id}/candidates` | Stocks that passed the latest screening |
+| `GET` | `/sessions/{id}/selections` | Every stock selected so far: `ticker`, `score`, `rank`, `asOf`, and `current` (still selected) |
 | `GET` | `/sessions/{id}/portfolio` | Cash, holdings at the latest prices, realized and unrealized profit and loss, equity |
 | `GET` | `/sessions/{id}/trades` | Trade history (filled and rejected) |
 
@@ -217,7 +218,7 @@ Portfolio values holdings only at prices that Trading has finished processing, s
 |---|---|
 | 1. Start paper trading | `POST /sessions` → interval check → `session.started` |
 | 2. Select trading intent | `intent` + `interval` fields → Trading picks the screener for that intent |
-| 3. Identify stocks | Screening (Template Method + Chain of Responsibility) → `GET /candidates` |
+| 3. Identify stocks | Screening (Template Method + Chain of Responsibility) → `GET /candidates`, `GET /selections` |
 | 4. Choose a strategy | `strategy` field → Strategy pattern |
 | 5. Combine trading conditions | `rules` field → Composite rule tree |
 | 6. Run paper trades | Adapter (historical or live) → engine (sell owned, buy candidates) → Command → `OrderExecutor` |
@@ -272,7 +273,7 @@ Latest processed prices are kept in memory, and rebuilt from the next `price.pro
 - **Stack:** Java 21 and Spring Boot 3.5 for all three services (Spring AMQP, Spring Web, Spring Data JPA, Flyway). Maven multi-module: `shared`, `market-data-service`, `trading-service`, `api-portfolio-service`, `acceptance-tests`.
 - **Public stock API:** Alpaca Market Data v2, free plan, `feed=iex`. A `fixture` source (`MARKET_DATA_SOURCE=fixture`) serves fixed demo bars for AAA, BBB, CCC and DDD in 2024 without API keys.
 - **Database:** PostgreSQL 16. The `interval` column is named `bar_interval`, because `interval` is an SQL keyword.
-- **Dashboard:** a static HTML/JS page served by API & Portfolio at `/`.
+- **Dashboard:** a static HTML/JS page served by API & Portfolio at `/`, in three sections: **Set up** (with a one-click demo setup using the fixture stocks), **Stocks & strategy** (the strategy and its buy/sell rules in plain words, and each selected stock with why it was selected), and **Results** (progress, totals, holdings and trades). It shows loading, error, failed and complete states. A historical replay counts as complete once no new prices arrive for about 8 seconds.
 - **Deployment:** Docker Compose with the 3 services, RabbitMQ and PostgreSQL.
 
 ## Running
