@@ -108,7 +108,7 @@ add these edge case tests, keep them focused on our requirements
 11. invalid or empty rule trees and fractional periods are rejected
 12. day trading with daily data is rejected
 
-# session 4 
+# session 4 - reactoring 
 
 ## prompt 17 
 get context of the current state of the applcation using uml diagram and docs 
@@ -124,3 +124,4 @@ make the UI presentation-ready not just functional. use a clean layout with cons
 
 # prompt 20 
 add a read me file with proper setup instructions including but not limited to docker setup, how to get alpaca api, etc 
+

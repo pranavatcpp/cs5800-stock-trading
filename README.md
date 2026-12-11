@@ -42,6 +42,7 @@ The full design, message flow and data responsibilities are in [architecture.md]
 | [architecture.md](architecture.md) | Services, communication flow, data responsibilities, failures, REST API, decisions |
 | [design-patterns.md](design-patterns.md) | The design patterns used and why each fits |
 | [plan.md](plan.md) | The build plan |
+| [refactoring.md](refactoring.md) | Refactoring summary: before, after, and the design benefit |
 | [uml/](uml/) | UML class diagrams per service, as PlantUML sources with PNG and SVG renders |
 | [prompts.md](prompts.md) | Prompts and AI-assisted instructions used during development |
 
